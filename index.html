@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Relay từ xa"><meta name="theme-color" content="#1e40af">
+<title>Relay từ xa</title>
+<!-- App dieu khien tu xa qua MQTT (EMQX Serverless). Khong chua mat khau: thong tin ket noi nhap tren app va luu trong dien thoai. -->
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.18.0/dist/mqtt.min.js" integrity="sha384-fPaUMi3iVOFDLUr6NLsuH7txZoGCxmmPYGMA00IgHv50R98C91hlsgiFF7MR08iR" crossorigin="anonymous"></script>
+<style>
+:root{--bg:#eef2f7;--txt:#1f2937;--mut:#6b7280;--pri:#1e40af;--on:#16a34a;--off:#9ca3af;--red:#dc2626;--bd:#e5e7eb}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--txt)}
+header{background:var(--pri);color:#fff;padding:12px 14px 10px;position:sticky;top:0;z-index:5}
+.sub{font-size:13px;opacity:.95;display:flex;justify-content:space-between;gap:8px}
+.clock{font-size:32px;font-weight:700;letter-spacing:1px;margin-top:2px}
+.badge{font-size:11px;font-weight:700;background:rgba(255,255,255,.2);border-radius:6px;padding:2px 6px;margin-left:6px;vertical-align:middle;letter-spacing:0}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#fbbf24;margin-right:5px}
+.dot.ok{background:#4ade80}.dot.bad{background:#f87171}
+.tabs{display:flex;gap:6px;margin-top:10px}
+.tab{flex:1;padding:10px 0;border:0;border-radius:10px;background:rgba(255,255,255,.15);color:#fff;font-size:15px;font-weight:600}
+.tab.act{background:#fff;color:var(--pri)}
+main{padding:14px;max-width:720px;margin:auto}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grid.stale{opacity:.45;pointer-events:none}
+.relay{background:#fff;border-radius:16px;padding:14px 10px;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.08);border:2px solid transparent;transition:.2s}
+.relay.on{border-color:var(--on);background:#f0fdf4}
+.rname{font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rstat{font-size:12px;color:var(--mut);margin:3px 0 10px}
+.relay.on .rstat{color:var(--on);font-weight:700}
+.pwr{width:88px;height:88px;border-radius:50%;border:0;background:var(--off);color:#fff;font-size:20px;font-weight:800;box-shadow:0 4px 10px rgba(0,0,0,.2)}
+.relay.on .pwr{background:var(--on);box-shadow:0 0 0 6px rgba(22,163,74,.2),0 4px 10px rgba(0,0,0,.2)}
+.pwr:active{transform:scale(.94)}.pwr:disabled{opacity:.6}
+.tmr{margin-top:8px;font-size:13px;min-height:18px;color:#b45309;font-weight:700}
+.small{margin-top:4px;border:1px solid var(--bd);background:#fff;border-radius:8px;padding:7px 10px;font-size:13px;color:var(--txt);width:100%}
+.row{display:flex;gap:10px;margin-top:14px}
+.btn{flex:1;padding:14px;border:0;border-radius:12px;font-size:16px;font-weight:700;color:#fff;background:var(--pri)}
+.btn.g{background:var(--on)}.btn.r{background:var(--red)}.btn.gr{background:#4b5563}.btn.lt{background:#fff;color:var(--red);border:1px solid #fecaca}
+.btn:active{opacity:.8}
+.card{background:#fff;border-radius:16px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+h3{margin:0 0 6px;font-size:16px}
+label{display:block;font-size:13px;color:var(--mut);margin:12px 0 5px}
+input,select{width:100%;padding:11px;font-size:16px;border:1px solid #d1d5db;border-radius:10px;background:#fff;color:var(--txt)}
+.seg{display:flex;gap:8px}.seg button{flex:1;padding:11px;border:1px solid #d1d5db;border-radius:10px;background:#fff;font-size:15px;font-weight:700}
+.seg button.sel.on{background:var(--on);color:#fff;border-color:var(--on)}
+.seg button.sel.off{background:var(--red);color:#fff;border-color:var(--red)}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.days button{padding:11px 0;border:1px solid #d1d5db;border-radius:8px;background:#fff;font-weight:700;font-size:14px}
+.days button.sel{background:var(--pri);color:#fff;border-color:var(--pri)}
+.quick{display:flex;gap:6px;margin-top:8px}.quick button{flex:1;padding:8px 0;font-size:13px;border:1px solid #d1d5db;border-radius:8px;background:#f9fafb}
+.sch{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--bd)}
+.sch:last-child{border:0}.sch.dis .st,.sch.dis .si{opacity:.4}
+.st{font-size:22px;font-weight:800;width:70px}
+.si{flex:1;font-size:13px;color:var(--mut);min-width:0}.si b{display:block;font-size:15px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{display:inline-block;padding:1px 7px;border-radius:6px;font-size:12px;font-weight:700;color:#fff;margin-right:4px}
+.tag.on{background:var(--on)}.tag.off{background:var(--red)}
+.sw{position:relative;width:48px;height:28px;flex:none;margin:0}.sw input{display:none}
+.sw span{position:absolute;inset:0;background:#d1d5db;border-radius:28px;transition:.2s}
+.sw span:before{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.sw input:checked+span{background:var(--on)}.sw input:checked+span:before{transform:translateX(20px)}
+.del{border:0;background:#fee2e2;color:var(--red);border-radius:8px;padding:8px 10px;font-weight:700}
+.log{font-family:monospace;font-size:12px;max-height:260px;overflow:auto;white-space:pre-wrap;background:#f9fafb;border-radius:8px;padding:8px;line-height:1.6}
+.kv{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:5px 0;border-bottom:1px dashed var(--bd)}
+.note{font-size:12px;color:var(--mut);margin-top:8px}
+.ban{background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:12px;padding:10px 12px;font-size:14px;font-weight:600;margin-bottom:12px}
+.ban.red{background:#fee2e2;color:#991b1b;border-color:#fca5a5}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:11px 16px;border-radius:10px;font-size:14px;opacity:0;transition:.3s;pointer-events:none;z-index:9;max-width:90%}
+#toast.show{opacity:.95}
+.empty{color:var(--mut);text-align:center;padding:16px 0}
+.hide{display:none}
+</style></head><body>
+<header>
+ <div class="sub"><span id="date">Đang tải...</span><span><i id="dot" class="dot"></i><span id="net">Đang kết nối</span></span></div>
+ <div class="clock"><span id="clock">--:--:--</span><span class="badge">TỪ XA</span></div>
+ <div class="tabs"><button class="tab act" data-t="ctl">Điều khiển</button><button class="tab" data-t="sch">Hẹn giờ</button><button class="tab" data-t="set">Cài đặt</button></div>
+</header>
+<main>
+<section id="ctl">
+ <div id="offBan" class="ban red hide">Mạch đang ngoại tuyến (mất điện hoặc mất Internet). Trạng thái dưới đây là lần cập nhật cuối.</div>
+ <div id="lockBan" class="ban hide">MẠCH ĐANG KHÓA BẢO TRÌ TẠI CHỖ. Không điều khiển từ xa được cho đến khi người tại chỗ mở khóa.</div>
+ <div id="noCfg" class="card hide"><h3>Chưa cài kết nối</h3><div class="note">Vào tab Cài đặt, nhập thông tin máy chủ MQTT (EMQX) và mã mạch.</div></div>
+ <div class="grid" id="grid"></div>
+ <div class="row" id="allRow"><button class="btn g" onclick="allCmd('on')">BẬT TẤT CẢ</button><button class="btn r" onclick="allCmd('off')">TẮT TẤT CẢ</button></div>
+</section>
+<section id="sch" class="hide">
+ <div class="card"><h3>Thêm lịch tự động</h3>
+  <label>Thiết bị</label><select id="sCh"></select>
+  <label>Giờ thực hiện</label><input type="time" id="sTime" value="06:00">
+  <label>Hành động</label><div class="seg" id="sAct"><button data-v="1" class="on sel">BẬT</button><button data-v="0" class="off">TẮT</button></div>
+  <label>Lặp lại vào các ngày</label><div class="days" id="sDays"></div>
+  <div class="quick"><button onclick="setDays(127)">Hằng ngày</button><button onclick="setDays(62)">T2 đến T6</button><button onclick="setDays(65)">T7 và CN</button></div>
+  <div class="row"><button class="btn" onclick="addSch()">THÊM LỊCH</button></div>
+ </div>
+ <div class="card"><h3>Danh sách lịch</h3><div id="schList"><div class="empty">Đang tải...</div></div>
+  <div class="note">Lịch lưu và chạy trên mạch, vẫn chạy khi điện thoại tắt.</div></div>
+</section>
+<section id="set" class="hide">
+ <div class="card"><h3>Kết nối máy chủ</h3>
+  <label>Địa chỉ máy chủ (Address trên EMQX)</label><input id="cHost" placeholder="xxxxxxxx.ala.xxx.emqxsl.com" autocomplete="off" autocapitalize="off">
+  <label>Cổng WebSocket TLS</label><input id="cPort" type="number" value="8084" inputmode="numeric">
+  <label>Tên đăng nhập (tài khoản cho app)</label><input id="cUser" autocomplete="off" autocapitalize="off">
+  <label>Mật khẩu</label><input id="cPass" type="password">
+  <label>Mã mạch (DEVICE_ID trong code)</label><input id="cDev" value="relay01" autocomplete="off" autocapitalize="off">
+  <div class="row"><button class="btn" onclick="saveCfg()">LƯU VÀ KẾT NỐI</button></div>
+  <div class="note">Thông tin chỉ lưu trên điện thoại này. Không dùng chung tài khoản với mạch ESP8266.</div></div>
+ <div class="card"><h3>Khóa bảo trì</h3><div class="kv"><span>Trạng thái</span><b id="lockTxt">--</b></div>
+  <div class="note">Chỉ bật hoặc tắt được bằng app tại chỗ (WiFi nhà máy).</div></div>
+ <div class="card"><h3>Tên thiết bị</h3><div id="names"></div><div class="row"><button class="btn" onclick="saveNames()">LƯU TÊN</button></div></div>
+ <div class="card"><h3>Thời gian</h3><div class="kv"><span>Giờ trên mạch</span><b id="devTime">--</b></div>
+  <div class="row"><button class="btn gr" onclick="syncTime(true)">LẤY GIỜ TỪ ĐIỆN THOẠI</button></div></div>
+ <div class="card"><h3>Thông tin mạch</h3><div id="info"><div class="empty">Đang tải...</div></div></div>
+ <div class="card"><h3>Nhật ký hoạt động</h3><div class="log" id="log">Đang tải...</div></div>
+ <div class="row" style="margin-bottom:20px"><button class="btn lt" onclick="forget()">XÓA THÔNG TIN KẾT NỐI TRÊN MÁY NÀY</button></div>
+</section>
+</main>
+<div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+const DN=['CN','T2','T3','T4','T5','T6','T7'];
+const WD=['Chủ nhật','Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu','Thứ Bảy'];
+const ACT={'/api/state':'state','/api/sched':'sched','/api/info':'info','/api/relay':'relay','/api/all':'all','/api/timer':'timer',
+ '/api/sched/add':'sched_add','/api/sched/del':'sched_del','/api/sched/en':'sched_en','/api/names':'names','/api/time':'time'};
+let S=null,SCH=null,t0=0,base=0,built=false,act=1,days=127,tab='ctl';
+let C=null,cli=null,devOnline=null,pend={},seq=0,lastErr='';
+try{C=JSON.parse(localStorage.getItem('relayCfg')||'null');}catch(e){C=null;}
+const pad=n=>String(n).padStart(2,'0');
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2800);}
+function fmt(s){const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+' giờ ':'')+pad(m)+':'+pad(x);}
+
+/* ---------- Ket noi MQTT ---------- */
+const T=s=>'esprelay/'+C.dev+'/'+s;
+function net(cls,txt){$('dot').className='dot '+cls;$('net').textContent=txt;}
+function updNet(){
+ const up=cli&&cli.connected;
+ if(!C||!C.host)net('bad','Chưa cài kết nối');
+ else if(!up)net('bad',lastErr||'Mất kết nối Internet');
+ else if(devOnline===false)net('bad','Mạch ngoại tuyến');
+ else if(devOnline)net('ok','Mạch trực tuyến');
+ else net('','Đang chờ mạch...');
+ $('offBan').classList.toggle('hide',!(up&&devOnline===false));
+ $('grid').classList.toggle('stale',!(up&&devOnline));
+ $('noCfg').classList.toggle('hide',!!(C&&C.host));}
+function connect(){
+ if(cli){cli.end(true);cli=null;}devOnline=null;lastErr='';updNet();
+ if(!C||!C.host)return;
+ if(typeof mqtt==='undefined'){net('bad','Không tải được thư viện, kiểm tra Internet');return;}
+ cli=mqtt.connect('wss://'+C.host+':'+(C.port||8084)+'/mqtt',{username:C.user,password:C.pass,protocolVersion:4,
+  clientId:'app-'+Math.random().toString(16).slice(2,10),clean:true,reconnectPeriod:5000,connectTimeout:10000});
+ cli.on('connect',()=>{lastErr='';cli.subscribe([T('state'),T('sched'),T('online'),T('resp')],{qos:1},()=>{if(tab==='set')setTimeout(loadInfo,800);});updNet();});
+ cli.on('reconnect',()=>net('','Đang kết nối lại...'));
+ cli.on('close',updNet);
+ cli.on('error',e=>{lastErr=/auth|Not authorized|Bad user/i.test(e.message)?'Sai tên đăng nhập hoặc mật khẩu':'Lỗi: '+e.message;updNet();});
+ cli.on('message',(t,m,pk)=>{const k=t.split('/').pop(),s=m.toString();
+  if(k==='online'){devOnline=s==='1';updNet();return;}
+  let j;try{j=JSON.parse(s);}catch(e){return;}
+  if(k==='state')setState(j,pk.retain);
+  else if(k==='sched'){SCH=j;if(tab==='sch')showSch(j);}
+  else if(k==='resp'&&pend[j.id]){const p=pend[j.id];delete pend[j.id];clearTimeout(p.to);j.err?p.rej(new Error(j.err)):p.res(j.data);}});}
+function api(u,d){return new Promise((res,rej)=>{
+ if(!cli||!cli.connected)return rej(new Error('Chưa kết nối máy chủ'));
+ if(devOnline===false)return rej(new Error('Mạch đang ngoại tuyến'));
+ const id=(++seq)+'x'+Date.now().toString(36);
+ pend[id]={res,rej,to:setTimeout(()=>{delete pend[id];rej(new Error('Mạch không phản hồi, thử lại sau'));},10000)};
+ cli.publish(T('cmd'),new URLSearchParams(Object.assign({id:id,a:ACT[u]},d||{})).toString(),{qos:1});});}
+function saveCfg(){const h=$('cHost').value.trim().replace(/^[a-z]+:\/\//i,'').replace(/[:\/].*$/,'');
+ const c={host:h,port:parseInt($('cPort').value,10)||8084,user:$('cUser').value.trim(),pass:$('cPass').value,dev:$('cDev').value.trim()||'relay01'};
+ if(!c.host||!c.user||!c.pass){toast('Nhập đủ địa chỉ, tên đăng nhập, mật khẩu');return;}
+ C=c;localStorage.setItem('relayCfg',JSON.stringify(C));S=null;SCH=null;built=false;$('grid').innerHTML='';connect();toast('Đang kết nối...');}
+function forget(){if(!confirm('Xóa thông tin kết nối trên điện thoại này?'))return;localStorage.removeItem('relayCfg');C=null;
+ if(cli){cli.end(true);cli=null;}S=null;built=false;$('grid').innerHTML='';$('cPass').value='';updNet();toast('Đã xóa');}
+
+/* ---------- Giao dien ---------- */
+function setState(j,retained){S=j;let age=0;
+ if(retained&&S.valid&&S.ep)age=Math.min(Math.max(Date.now()/1000-S.ep,0),3600);
+ t0=Date.now()-age*1000;if(S.valid){const t=S.t;base=Date.UTC(t[0],t[1]-1,t[2],t[3],t[4],t[5]);}
+ if(!built)build();render();}
+function build(){
+ const g=$('grid');g.innerHTML='';
+ S.relays.forEach((r,i)=>{const d=document.createElement('div');d.className='relay';d.id='r'+i;
+  d.innerHTML='<div class="rname"></div><div class="rstat"></div><button class="pwr"></button><div class="tmr"></div><button class="small"></button>';
+  d.querySelector('.pwr').onclick=()=>toggle(i);d.querySelector('.small').onclick=()=>timer(i);g.appendChild(d);});
+ $('sCh').innerHTML=S.relays.map((r,i)=>'<option value="'+i+'">'+(i+1)+'. '+esc(r.name)+'</option>').join('');
+ $('names').innerHTML=S.relays.map((r,i)=>'<label>Relay '+(i+1)+'</label><input id="n'+i+'" maxlength="16" value="'+esc(r.name)+'">').join('');
+ built=true;}
+function render(){
+ if(!S)return;const el=Math.floor((Date.now()-t0)/1000);
+ if(S.valid){const x=new Date(base+Date.now()-t0);
+  const tm=pad(x.getUTCHours())+':'+pad(x.getUTCMinutes())+':'+pad(x.getUTCSeconds());
+  const dt=pad(x.getUTCDate())+'/'+pad(x.getUTCMonth()+1)+'/'+x.getUTCFullYear();
+  $('clock').textContent=tm;$('date').textContent=WD[x.getUTCDay()]+', '+dt;$('devTime').textContent=tm+'  '+dt;
+ }else{$('clock').textContent='--:--:--';$('date').textContent='Mạch chưa có giờ';$('devTime').textContent='Chưa đồng bộ';}
+ $('lockBan').classList.toggle('hide',!S.lock);$('lockTxt').textContent=S.lock?'ĐANG KHÓA':'Không khóa';
+ S.relays.forEach((r,i)=>{const d=$('r'+i);if(!d)return;d.classList.toggle('on',!!r.on);
+  d.querySelector('.rname').textContent=r.name;
+  d.querySelector('.rstat').textContent=r.on?'Đang bật, chạm để tắt':'Đang tắt, chạm để bật';
+  d.querySelector('.pwr').textContent=r.on?'BẬT':'TẮT';
+  const rm=Math.max(0,r.remain-el);
+  d.querySelector('.tmr').textContent=r.remain>0&&rm>0?'Tự tắt sau '+fmt(rm):'';
+  d.querySelector('.small').textContent=r.remain>0&&rm>0?'Hủy hẹn tắt':'Hẹn giờ tắt';});}
+async function toggle(i){const b=$('r'+i).querySelector('.pwr');b.disabled=true;
+ try{setState(await api('/api/relay',{ch:i,cmd:S.relays[i].on?'off':'on'}));}catch(e){toast(e.message);}b.disabled=false;}
+async function timer(i){
+ try{if(S.relays[i].remain>0){setState(await api('/api/timer',{ch:i,min:0}));toast('Đã hủy hẹn tắt');return;}
+  const v=prompt('Bật "'+S.relays[i].name+'" và tự tắt sau bao nhiêu phút?','30');if(v===null)return;
+  const m=parseInt(v,10);if(!(m>=1&&m<=1440)){toast('Nhập số phút từ 1 đến 1440');return;}
+  setState(await api('/api/timer',{ch:i,min:m}));toast('Đã bật, tự tắt sau '+m+' phút');}catch(e){toast(e.message);}}
+async function allCmd(c){if(!confirm(c==='on'?'Bật TẤT CẢ thiết bị từ xa?':'Tắt TẤT CẢ thiết bị từ xa?'))return;
+ try{setState(await api('/api/all',{cmd:c}));}catch(e){toast(e.message);}}
+function buildDays(){$('sDays').innerHTML=[1,2,3,4,5,6,0].map(b=>'<button data-b="'+b+'">'+DN[b]+'</button>').join('');
+ $('sDays').querySelectorAll('button').forEach(x=>x.onclick=()=>{days^=1<<x.dataset.b;showDays();});showDays();}
+function showDays(){$('sDays').querySelectorAll('button').forEach(x=>x.classList.toggle('sel',!!(days&(1<<x.dataset.b))));}
+function setDays(v){days=v;showDays();}
+function dayText(d){if(d==127)return'Hằng ngày';if(d==62)return'T2 đến T6';if(d==65)return'T7 và CN';
+ return[1,2,3,4,5,6,0].filter(b=>d&(1<<b)).map(b=>DN[b]).join(', ');}
+function showSch(j){SCH=j;const L=j.list.slice().sort((a,b)=>(a.h*60+a.m)-(b.h*60+b.m));
+ $('schList').innerHTML=L.length?L.map(s=>'<div class="sch'+(s.en?'':' dis')+'"><div class="st">'+pad(s.h)+':'+pad(s.m)+'</div><div class="si"><b>'+esc(S?S.relays[s.ch].name:'Relay '+(s.ch+1))+'</b><span class="tag '+(s.act?'on':'off')+'">'+(s.act?'BẬT':'TẮT')+'</span>'+dayText(s.days)+'</div><label class="sw"><input type="checkbox"'+(s.en?' checked':'')+' onchange="enSch('+s.id+',this.checked)"><span></span></label><button class="del" onclick="delSch('+s.id+')">Xóa</button></div>').join(''):'<div class="empty">Chưa có lịch nào</div>';}
+async function loadSch(){if(SCH)showSch(SCH);try{showSch(await api('/api/sched'));}catch(e){if(!SCH)$('schList').innerHTML='<div class="empty">'+esc(e.message)+'</div>';}}
+async function addSch(){if(!days){toast('Chọn ít nhất 1 ngày');return;}
+ const v=$('sTime').value;if(!v){toast('Chọn giờ');return;}const p=v.split(':');
+ try{showSch(await api('/api/sched/add',{ch:$('sCh').value,h:+p[0],m:+p[1],act:act,days:days}));toast('Đã thêm lịch');}catch(e){toast(e.message);}}
+async function delSch(id){if(!confirm('Xóa lịch này?'))return;try{showSch(await api('/api/sched/del',{id:id}));}catch(e){toast(e.message);}}
+async function enSch(id,en){try{showSch(await api('/api/sched/en',{id:id,en:en?1:0}));toast(en?'Đã bật lịch':'Đã tạm dừng lịch');}catch(e){toast(e.message);loadSch();}}
+async function saveNames(){const d={};for(let i=0;i<4;i++){const e=$('n'+i);if(e)d['n'+i]=e.value.trim();}
+ try{const j=await api('/api/names',d);built=false;setState(j);toast('Đã lưu tên');}catch(e){toast(e.message);}}
+async function syncTime(manual){try{setState(await api('/api/time',{epoch:Math.floor(Date.now()/1000)}));if(manual)toast('Đã cập nhật giờ');}catch(e){if(manual)toast(e.message);}}
+async function loadInfo(){try{const j=await api('/api/info');
+ const kv=(k,v)=>'<div class="kv"><span>'+k+'</span><b>'+esc(v)+'</b></div>';
+ const up=j.up,ut=Math.floor(up/86400)+' ngày '+pad(Math.floor(up%86400/3600))+':'+pad(Math.floor(up%3600/60));
+ $('info').innerHTML=kv('WiFi của mạch',j.ssid)+kv('Tín hiệu WiFi',j.rssi+' dBm')+kv('Điều khiển từ xa',j.mqtt)+kv('Thời gian chạy',ut)+kv('RAM trống',j.heap+' byte');
+ $('log').textContent=j.log.length?j.log.join('\n'):'Chưa có sự kiện';}
+ catch(e){$('info').innerHTML='<div class="empty">'+esc(e.message)+'</div>';$('log').textContent='';}}
+$('sAct').querySelectorAll('button').forEach(x=>x.onclick=()=>{act=+x.dataset.v;$('sAct').querySelectorAll('button').forEach(y=>y.classList.toggle('sel',y===x));});
+function showTab(t){tab=t;
+ document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('act',x.dataset.t===t));
+ ['ctl','sch','set'].forEach(s=>$(s).classList.toggle('hide',s!==t));
+ if(t==='sch')loadSch();if(t==='set'&&cli&&cli.connected)loadInfo();}
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
+if(C){$('cHost').value=C.host||'';$('cPort').value=C.port||8084;$('cUser').value=C.user||'';$('cPass').value=C.pass||'';$('cDev').value=C.dev||'relay01';}
+buildDays();connect();setInterval(render,1000);
+if(!C||!C.host)showTab('set');
+</script></body></html>
