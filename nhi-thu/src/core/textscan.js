@@ -34,7 +34,7 @@ export function findTextLines(b0, w, h) {
     if (c.n < 0.25 * sw * sw || S > 2.6 * u0) continue;
     c.bar = fill > 0.8 && Math.min(bw, bh) <= 1.8 * sw + 1 && S > 1.5 * Math.min(bw, bh); // nét thẳng: gạch nối, chữ I, số 1 không chân, hoặc một nét đứt
     if (S < Math.max(7, 0.36 * u0) || (c.bar && S < 0.58 * u0)) { small.push(c); continue; } // dấu chấm, hai chấm, gạch nối, dấu tiếng Việt
-    if (S > 1.9 * u0 || solid(b0, b, w, h, c, 2.3 * sw + 1)) continue; // quá lớn, hoặc là mảng đặc: chấm nối, mũi tên, đèn tô đen
+    if (S > 1.9 * u0 || solid(b0, b, w, h, c, Math.max(1.6 * sw + 1, Math.min(2.3 * sw + 1, 0.36 * S)))) continue; // quá lớn, hoặc là mảng đặc: chấm nối, mũi tên, đèn tô đen
     c.round = Math.abs(bw - bh) <= Math.max(1.5, 0.07 * S) && ring(b0, w, h, c.cx, c.cy, (bw + bh) / 4 - sw / 2, sw) > 0.94 && fill < 0.55; // cực đấu dây hình tròn, dễ nhầm chữ O
     big.push(c);
   }

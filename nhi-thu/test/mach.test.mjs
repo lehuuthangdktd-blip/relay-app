@@ -78,3 +78,11 @@ test('thiếu tờ bản vẽ: vẫn dò được tới chỗ chuyển trang', (
   const M = model(fromSample().slice(1)); // chỉ có tờ 2 và 3
   const r = run(M, 'BO1'); assert.ok(r.feed.length > 0); assert.equal(r.feed[0].source.kind, 'ref');
 });
+
+test('cùng số dây ở hai chỗ thì nối, nhưng +110VDC với -110VDC và tên một chữ cái thì không', () => {
+  const M = model(fromSample()), same = M.links.filter(l => l.type === 'samelabel');
+  assert.equal(same.filter(l => /110VDC/.test(l.label) && M.nets[M.nodes[l.a].net].src.some(s => s.pol === '+') && M.nets[M.nodes[l.b].net].src.some(s => s.pol === '-')).length, 0);
+  assert.equal(same.filter(l => /^[A-Z]$/i.test(l.label)).length, 0);
+  assert.equal(find(M, '+110VDC').label, '+110VDC'); assert.equal(find(M, '-110VDC').label, '-110VDC');
+  assert.deepEqual([...new Set(search(M, '110VDC').filter(o => o.kind === 'net').map(o => o.label))].sort(), ['+110VDC', '-110VDC']);
+});

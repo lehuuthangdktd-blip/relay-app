@@ -5,7 +5,7 @@ const LW = 0.3, EM = 1 / 0.716;
 const wide = { i: .24, l: .24, j: .24, t: .3, f: .3, r: .35, I: .28, ' ': .28, '.': .28, ',': .28, ':': .28, '/': .28, '-': .34, '+': .58, m: .85, w: .74, M: .83, W: .94 };
 const widthOf = (s, h) => [...s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')].reduce((a, c) => a + (wide[c] ?? (/[A-ZĐ]/.test(c) ? .7 : .556)), 0) * h * EM;
 
-class Pen {
+export class Pen {
   constructor() { this.paths = []; this.texts = []; }
   line(x1, y1, x2, y2, o = {}) { this.paths.push({ pts: [[x1, y1], [x2, y2]], closed: false, curve: false, stroke: true, fill: false, lw: o.lw || LW, dash: !!o.dash }); }
   poly(pts, o = {}) { this.paths.push({ pts, closed: !o.open, curve: false, stroke: !o.fill, fill: !!o.fill, lw: o.lw || LW, dash: !!o.dash }); }

@@ -1,6 +1,6 @@
 // Gán chữ trên bản vẽ vào đúng đối tượng: tên phần tử, số chân, tên cực đấu dây, số dây, nhãn nguồn, tham chiếu trang.
 import { Grid, DSU, distPointBox, distPointSeg, distBoxBox, hyp } from './geom.js';
-import { norm, key, sourceOf, refOf, looksPin, looksTag, looksWire, looksAnsi } from './labels.js';
+import { norm, key, sourceOf, refOf, looksPin, looksTag, looksWire, looksAnsi, kindByTag, isResistor, isCoilName } from './labels.js';
 
 const STRIP = /^[-=+]*(?:X[A-Z]{0,3}|TB[A-Z]?|TD|JX|[A-Z]?UD|[A-Z]?CD|[A-Z]?ID|[A-Z]?QD|[A-Z]?YD|[A-Z]?KD|[A-Z]?ZD|[A-Z]?PD|[A-Z]?BD|XT|TER)\d{0,3}[A-Z]?\d{0,2}$/i;
 
@@ -147,7 +147,7 @@ export function nameEverything(an) {
     for (const i of tg.query(e.box[0] - R, e.box[1] - R, e.box[2] + R, e.box[3] + R)) {
       const t = texts[i];
       if (t.use || t.ref || !looksTag(t.s)) continue;
-      if (['contact', 'coil', 'symbol', 'fuse'].includes(e.type) && STD_PIN.test(t.n)) continue;
+      if (['contact', 'coil', 'symbol', 'fuse', 'resistor'].includes(e.type) && STD_PIN.test(t.n)) continue;
       let d = distBoxBox(t.box, e.box) / u;
       const inside = t.cx > e.box[0] && t.cx < e.box[2] && t.cy > e.box[1] && t.cy < e.box[3];
       if (e.big && inside) d = Math.min(3, 0.5 + 0.12 * hyp(t.cx - e.box[0], t.cy - e.box[1]) / u);
@@ -281,20 +281,34 @@ export function nameEverything(an) {
     if (z) e.zone = z.tag;
   }
 
+  // hình chữ nhật nằm dọc theo dây: tên cho biết là cầu chì, điện trở hay cuộn dây
+  for (const e of elements) if (e.box2) { const k = kindByTag(e.tag); if (k === 'fuse' || k === 'mcb') e.type = 'fuse'; else if (isResistor(e.tag)) e.type = 'resistor'; else if (isCoilName(e.tag)) e.type = 'coil'; }
+
   // ---- Số dây và nhãn điện thế viết dọc theo dây ----
   an.wireLabels = [];
+  const cands = []; let above = 1, below = 0;
   for (const t of texts) {
     if (t.use || t.strip || t.ref || !(looksWire(t.s) || t.src)) continue;
-    const r = Math.max(t.h / 2, Math.min(t.box[2] - t.box[0], t.box[3] - t.box[1]) / 2) + 1.05 * u;
-    let best = null, bd = r;
+    const lim = Math.max(t.h / 2, Math.min(t.box[2] - t.box[0], t.box[3] - t.box[1]) / 2) + 1.45 * u, L = [];
+    // hướng từ thân chữ xuống chân chữ: chữ đọc từ dưới lên có chân nằm bên phải
+    const [nx, ny] = t.dir === 'h' ? [0, 1] : t.ang > 0 ? [-1, 0] : [1, 0];
     for (const i of eg.query(t.box[0] - u, t.box[1] - u, t.box[2] + u, t.box[3] + u)) {
       const a = nodes[edges[i].a], b = nodes[edges[i].b];
       if (hyp(a.x - b.x, a.y - b.y) < 0.6 * u) continue;
       const q = distPointSeg(t.cx, t.cy, { x1: a.x, y1: a.y, x2: b.x, y2: b.y });
-      const horiz = Math.abs(a.x - b.x) > Math.abs(a.y - b.y);
-      const pen = horiz === (t.dir === 'h') ? 0 : 1.1 * u; // số dây viết song song với dây của nó
-      if (q.d + pen < bd + 0.4 * u && q.d + pen < (best ? bd : r + 0.4 * u)) { bd = q.d + pen; best = { i, x: q.x, y: q.y }; }
+      const horiz = Math.abs(a.x - b.x) > Math.abs(a.y - b.y), along = horiz === (t.dir === 'h');
+      const d = q.d + (along ? 0 : 1.1 * u); // số dây viết song song với dây của nó
+      if (d < lim) L.push({ i, x: q.x, y: q.y, d, side: along ? Math.sign(Math.round(((q.x - t.cx) * nx + (q.y - t.cy) * ny) / (0.15 * u))) : 0 });
     }
+    if (!L.length) continue;
+    if (L.every(c => c.side > 0)) above++; else if (L.every(c => c.side < 0)) below++;
+    cands.push({ t, L });
+  }
+  // chữ nằm giữa hai dây: chọn dây ở phía mà người vẽ quen đặt, thường là chữ nằm trên dây
+  const wrong = below > 2 * above ? 1 : above > 2 * below ? -1 : 0;
+  for (const { t, L } of cands) {
+    let best = null, bd = Infinity;
+    for (const c of L) { const d = c.d + (wrong && c.side === wrong ? 0.95 * u : 0); if (d < bd) { bd = d; best = c; } }
     if (!best) continue;
     t.use = 'wire'; t.on = { edge: best.i, x: best.x, y: best.y };
     const net = nodes[edges[best.i].a].net;

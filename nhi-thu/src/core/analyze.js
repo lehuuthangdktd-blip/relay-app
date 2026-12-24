@@ -1,11 +1,11 @@
 // Nhận dạng mạch từ các hình cơ bản: dây dẫn, điểm nối, tiếp điểm, cuộn dây, cầu chì, hàng kẹp...
 // Kết quả là đồ thị: nodes (điểm), edges (đoạn dây), elements (phần tử nối các điểm).
-import { hyp, Grid, DSU, distPointSeg, segCross, distSegSeg, boxUnion } from './geom.js';
-import { markExplodedDashes } from './prims.js';
+import { hyp, Grid, DSU, distPointSeg, distPointBox, segCross, distSegSeg, boxUnion } from './geom.js';
+import { markExplodedDashes, textBox } from './prims.js';
 
 /** Chi phí khi đường dò đi qua từng loại phần tử. Tải (cuộn dây, đèn) rất đắt để đường không đi vòng qua tải khác. */
 export const PASS_COST = {
-  terminal: 0.2, pinbox: 0.3, link: 0.3, fuse: 0.6, contact: 1, symbol: 1, gap: 4, textgap: 0.4,
+  terminal: 0.2, pinbox: 0.3, link: 0.3, fuse: 0.6, resistor: 0.6, contact: 1, symbol: 1, gap: 4, textgap: 0.4,
   xref: 1.5, samelabel: 3, device: 8, transformer: 25, winding: 60, coil: 60, lamp: 60, motor: 60, load: 60, manual: 0.1,
 };
 
@@ -192,14 +192,20 @@ export function analyze(p, opt = {}) {
   // ---- 8. Phần tử ----
   const elements = [];
   const addEl = e => { e.id = elements.length; elements.push(e); return e; };
+  for (const c of contacts) {
+    const hs = c.pins.map(e => e.hub); if (c.pins.length !== 2 || hs.some(i => i < 0 || hubs[i].ends.length !== 1) || hs[0] === hs[1]) continue;
+    // cạnh vòng tròn có ghi "X1:3" thì đúng là cực hàng kẹp
+    if (hs.every(i => { const h = hubs[i]; return (p.texts || []).some(t => /^[-=+]?[A-Z]+\d*[:.]\d+$/i.test(t.s.trim()) && distPointBox(h.x, h.y, textBox(t)) < h.r + 1.1 * u); })) continue;
+    hs.forEach(i => { hubs[i].part = true; }); c.rings = hs.map(i => hubs[i].r);
+  }
   hubs.forEach((h, i) => {
-    if (h.wires < 1) return;
+    if (h.wires < 1 || h.part) return;
     h.el = addEl({ type: 'terminal', pins: [{ n: h.node }], box: [h.x - h.r, h.y - h.r, h.x + h.r, h.y + h.r], txt: h.txt, hub: i }).id;
   });
   for (const c of [...contacts, ...barContacts]) {
     const pins = c.pins.map(e => ({ n: e.hub >= 0 ? hubs[e.hub].node : nodeAt(e.x, e.y, J), dir: [e.dx, e.dy] }));
     if (new Set(pins.map(q => q.n)).size < 2) continue;
-    addEl({ type: 'contact', kind: c.kind, pins, box: c.box, links: c.links });
+    addEl({ type: 'contact', kind: c.kind, pins, box: c.box, links: c.links, rings: !!c.rings });
   }
   for (const w of windings) addEl({ type: 'winding', pins: w.ends.map(q => ({ n: nodeAt(q[0], q[1], 0.3 * u) })), box: w.box, links: [[0, 1]] });
   classifyBodies({ bodies, addEl, nodes, u, inner });
@@ -619,7 +625,7 @@ function classifyBodies({ bodies, addEl, nodes, u, inner }) {
     if (ids.length > 1) { if (pins.length) { const e = addEl({ type: 'transformer', pins, box }); ids.forEach(i => { bodies[i].el = e.id; }); } continue; }
     if (!pins.length) continue;
     const txt = b.small ? inner(b.box[0] + b.w / 2, b.box[1] + b.h / 2, Math.min(b.w, b.h) / 2) : '';
-    let type = 'device', links = null;
+    let type = 'device', links = null, box2 = false; // box2: chưa chắc là cuộn dây, điện trở hay cầu chì
     // ô vuông nhỏ ghi số chân, nằm trong hoặc sát mép hộp thiết bị lớn: là chân của thiết bị đó
     const host = b.shape === 'r' && Math.max(b.w, b.h) <= 4.2 * u && /^(?:[A-Z]{0,3}\d{0,3}[A-Z]?|[+\-~]|PE|[A-Z]{1,2}[+\-]?)$/i.test(txt)
       ? bodies.findIndex(c => {
@@ -646,7 +652,14 @@ function classifyBodies({ bodies, addEl, nodes, u, inner }) {
         else if (b.thru) type = 'fuse';
         else if (!opp) type = 'device';
         else if (across >= 1.15 * along) type = 'coil';
-        else if (along >= 1.6 * across) type = 'fuse';
+        // hình chữ nhật nằm dọc theo dây: dẹt là điện trở hoặc cầu chì, dày hơn hoặc có chữ bên trong là cuộn dây; tên thiết bị sẽ quyết định sau
+        else if (along >= 1.6 * across) {
+          const n = (b.inner || []).length;
+          if (/^\d{1,3}$/.test(txt)) { b.el = addEl({ type: 'pinbox', pins, box, txt, links, hostIdx: -1 }).id; continue; } // ô của hàng kẹp vẽ dạng bảng
+          if (!txt && n === 1 && b.inner[0].o === 'o') { b.el = addEl({ type: 'contact', kind: 'NO', pins, box, links }).id; continue; } // công tắc vẽ trong ô, ví dụ công tắc từ
+          if (!txt && n >= 2) type = 'load'; // điện trở sấy
+          else { box2 = true; type = txt || along < 2.3 * across && along >= 1.6 * u ? 'coil' : 'resistor'; }
+        }
         else type = b.inner && b.inner.length ? 'symbol' : 'coil';
       }
     } else if (pins.length > 2) {
@@ -663,7 +676,7 @@ function classifyBodies({ bodies, addEl, nodes, u, inner }) {
       if (b.thru && b.small) type = 'fuse';
       else if (b.shape === 'c' && /^M/.test(txt)) type = 'motor';
     }
-    const e = addEl({ type, pins, box, txt, links, big: !b.small, inner: b.inner ? b.inner.length : 0 });
+    const e = addEl({ type, pins, box, txt, links, big: !b.small, inner: b.inner ? b.inner.length : 0, box2 });
     b.el = e.id;
   }
 }

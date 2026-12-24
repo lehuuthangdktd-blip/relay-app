@@ -2,12 +2,12 @@
 // liên kết giữa các trang, điểm nguồn, chỉ mục tìm kiếm. Có tính đến các chỉnh sửa tay.
 import { DSU, Grid, hyp, distPointSeg, distPointBox } from './geom.js';
 import { PASS_COST } from './analyze.js';
-import { key, norm, twin, sourceOf, polName, kindByTag, switchName, isFeed, isReturn, looksTag } from './labels.js';
+import { key, wireKey, poleOf, norm, twin, sourceOf, polName, kindByTag, switchName, isFeed, isReturn, looksTag, isLinkPlate } from './labels.js';
 import { fold } from './viet.js';
 import { gridOf } from './naming.js';
 
 export const TYPE_NAME = {
-  terminal: 'cực đấu dây', pinbox: 'chân thiết bị', contact: 'tiếp điểm', coil: 'cuộn dây', lamp: 'đèn', fuse: 'cầu chì', link: 'cầu nối',
+  terminal: 'cực đấu dây', pinbox: 'chân thiết bị', contact: 'tiếp điểm', coil: 'cuộn dây', lamp: 'đèn', fuse: 'cầu chì', resistor: 'điện trở', link: 'cầu nối',
   device: 'thiết bị', motor: 'động cơ', transformer: 'máy biến áp', winding: 'cuộn dây biến dòng, biến áp', load: 'phụ tải', symbol: 'phần tử', textgap: 'số dây', manual: 'nối tay',
 };
 const LOADS = new Set(['coil', 'lamp', 'motor', 'load', 'winding']);
@@ -16,7 +16,11 @@ export const isLoad = e => LOADS.has(e.type);
 /** Tên gọi dễ hiểu của một phần tử. */
 export function describe(e) {
   const k = kindByTag(e.tag);
+  if (e.type === 'resistor' && !e.tag) return 'điện trở hoặc cầu chì';
   if (e.type === 'contact') {
+    if (isLinkPlate(e.tag)) return 'con nối';
+    // KK với cặp chân 5-8, 6-7... là khóa điều khiển kiểu Trung Quốc; KK chân 1-2, 3-4 là áp tô mát
+    if (k === 'mcb' && /^\d{0,2}KK\d*$/.test(key(e.tag))) { const [a, b] = e.pins.map(q => +q.name).sort((x, y) => x - y); if (a && b && !(b - a === 1 && a % 2)) return 'khóa điều khiển'; }
     // số chân hai chữ số tận cùng 1-4 (13-14, 21-22...) là tiếp điểm phụ, không phải cực chính của áp tô mát
     if (k === 'mcb') return e.pins.some(q => /^[1-9][1-4]$/.test(q.name || '')) ? 'tiếp điểm phụ' : 'áp tô mát';
     if (k === 'fuse') return 'cầu chì';
@@ -42,6 +46,7 @@ export function buildModel(ans, edits = {}) {
     for (const e of an.edges) M.edges.push({ a: e.a + N, b: e.b + N, len: e.len / an.u, pts: e.pts, p });
     for (const e of an.elements) M.els.push({ ...e, p, id: M.els.length, local: e.id, pins: e.pins.map(q => ({ ...q, n: q.n + N })) });
   });
+  splitAtLabels(M);
   applyEdits(M, edits);
 
   const ds = new DSU(M.nodes.length);
@@ -55,13 +60,14 @@ export function buildModel(ans, edits = {}) {
   for (const e of M.els) for (const n of new Set(e.pins.map(q => M.nodes[q.n].net))) M.nets[n].els.push(e.id);
 
   // Nhãn dây và nguồn
+  const wn = new Map(); // chữ ghi trên dây -> nút
+  for (const z of M.labelAt) { const a = M.nets[M.nodes[z.n].net].labels; if (!a.includes(z.s)) a.push(z.s); wn.set(z.p + ':' + z.t, z.n); }
   const local = (p, n) => M.nodes[M.firstNode[p] + n];
   ans.forEach((an, p) => {
     if (!an) return;
     const lab = (n, s) => { const a = M.nets[local(p, n).net].labels; if (!a.includes(s)) a.push(s); };
-    for (const w of an.wireLabels) lab(an.edges[w.edge].a, w.s);
     for (const l of an.loose) for (const s of l.labels || []) lab(l.n, s);
-    for (const s of an.sources) if (!s.vague || s.end) addSource(M, { p, n: M.firstNode[p] + s.n, x: s.x ?? an.nodes[s.n].x, y: s.y ?? an.nodes[s.n].y, s: s.s, pol: s.pol, strong: s.strong, vague: s.vague, edge: s.edge });
+    for (const s of an.sources) if (!s.vague || s.end) addSource(M, { p, n: (s.edge !== undefined ? wn.get(p + ':' + s.t) : undefined) ?? M.firstNode[p] + s.n, x: s.x ?? an.nodes[s.n].x, y: s.y ?? an.nodes[s.n].y, s: s.s, pol: s.pol, strong: s.strong, vague: s.vague, edge: s.edge });
     // tên cực tự nó là nguồn, ví dụ cực ghi "+" hoặc "L"
     for (const e of an.elements) if (e.type === 'terminal' && e.tag && !e.full) { const s = sourceOf(e.tag); if (s && !s.vague) addSource(M, { p, n: M.firstNode[p] + e.pins[0].n, x: (e.box[0] + e.box[2]) / 2, y: (e.box[1] + e.box[3]) / 2, s: e.tag, ...s }); }
   });
@@ -69,7 +75,32 @@ export function buildModel(ans, edits = {}) {
 
   linkPages(M);
   indexAll(M);
+  // một mạch mang cả hai cực là dấu hiệu nối nhầm, trên bản vẽ hoặc do nhận dạng
+  M.conflicts = [];
+  M.nets.forEach((n, i) => { for (const [a, b] of [['+', '-'], ['L', 'N']]) { const x = n.src.find(s => s.pol === a && !s.vague), y = n.src.find(s => s.pol === b && !s.vague); if (x && y) M.conflicts.push({ net: i, a: x, b: y }); } });
   return M;
+}
+
+/** Đặt một nút đúng chỗ ghi số dây, để vị trí cần xem và điểm nguồn nằm đúng nơi có chữ. */
+function splitAtLabels(M) {
+  M.labelAt = []; M.edgeLabel = new Map(); let base = 0;
+  const parts = new Map();
+  M.pages.forEach((an, p) => {
+    if (!an) return;
+    for (const w of an.wireLabels) {
+      const o = base + w.edge, L = parts.get(o) || parts.set(o, [o]).get(o); let at = null, bd = Infinity;
+      for (const i of L) { const e = M.edges[i], A = M.nodes[e.a], B = M.nodes[e.b], q = distPointSeg(w.x, w.y, { x1: A.x, y1: A.y, x2: B.x, y2: B.y }); if (q.d < bd) { bd = q.d; at = { i, q, A, B }; } }
+      const e = M.edges[at.i], t = at.q.t, near = 0.4 * an.u, dA = hyp(at.q.x - at.A.x, at.q.y - at.A.y), dB = hyp(at.q.x - at.B.x, at.q.y - at.B.y);
+      let n = dA <= dB ? e.a : e.b;
+      if (!e.pts && Math.min(dA, dB) > near) {
+        n = M.nodes.push({ p, x: at.q.x, y: at.q.y }) - 1;
+        L.push(M.edges.push({ a: n, b: e.b, len: e.len * (1 - t), pts: null, p, src: o }) - 1); e.b = n; e.len *= t;
+      }
+      M.labelAt.push({ p, n, k: wireKey(w.s), s: w.s, t: w.t });
+      for (const i of L) if (!M.edgeLabel.has(i) || M.edges[i].a === n || M.edges[i].b === n) M.edgeLabel.set(i, w.s);
+    }
+    base += an.edges.length;
+  });
 }
 
 /**
@@ -106,25 +137,24 @@ function addSource(M, s) { const net = M.nodes[s.n].net; s.net = net; M.nets[net
 export function nearestNode(M, p, x, y, maxU = 2, split = false) {
   const an = M.pages[p]; if (!an) return null;
   let best = null, bd = maxU * an.u;
-  const a = M.firstNode[p], b = M.firstNode[p + 1] ?? M.nodes.length;
   M.edges.forEach((e, i) => {
     if (e.p !== p || e.cut) return;
     const A = M.nodes[e.a], B = M.nodes[e.b];
     const q = distPointSeg(x, y, { x1: A.x, y1: A.y, x2: B.x, y2: B.y });
     if (q.d < bd) { bd = q.d; best = { e: i, t: q.t, x: q.x, y: q.y, n: q.t < 0.5 ? e.a : e.b, d: q.d }; }
   });
-  for (let i = a; i < b; i++) { const d = hyp(M.nodes[i].x - x, M.nodes[i].y - y); if (d < Math.min(maxU * an.u, best ? best.d + 0.35 * an.u : Infinity)) { if (!best || d < best.d + 0.35 * an.u && (best.n !== i || best.t > 0 && best.t < 1)) best = { n: i, x: M.nodes[i].x, y: M.nodes[i].y, d: Math.min(d, best ? best.d : d), e: null }; } }
+  for (let i = 0; i < M.nodes.length; i++) { if (M.nodes[i].p !== p) continue; const d = hyp(M.nodes[i].x - x, M.nodes[i].y - y); if (d < Math.min(maxU * an.u, best ? best.d + 0.35 * an.u : Infinity)) { if (!best || d < best.d + 0.35 * an.u && (best.n !== i || best.t > 0 && best.t < 1)) best = { n: i, x: M.nodes[i].x, y: M.nodes[i].y, d: Math.min(d, best ? best.d : d), e: null }; } }
   if (!best) return null;
   if (split && best.e !== null) {
     const e = M.edges[best.e], L = e.len, n = M.nodes.push({ p, x: best.x, y: best.y }) - 1;
-    M.edges.push({ a: n, b: e.b, len: L * (1 - best.t), pts: null, p }); e.b = n; e.len = L * best.t; e.pts = null;
+    const i = M.edges.push({ a: n, b: e.b, len: L * (1 - best.t), pts: null, p, src: e.src ?? best.e }) - 1; e.b = n; e.len = L * best.t; e.pts = null;
+    if (M.edgeLabel.has(best.e)) M.edgeLabel.set(i, M.edgeLabel.get(best.e));
     best.n = n;
   }
   return best;
 }
 
 function applyEdits(M, ed) {
-  // nút thêm mới của mọi trang nằm cuối mảng nên phải ghi nhận riêng
   for (const c of ed.cuts || []) {
     const an = M.pages[c.p]; if (!an) continue;
     let best = -1, bd = 1.5 * an.u, bt = 0;
@@ -133,7 +163,8 @@ function applyEdits(M, ed) {
     const e = M.edges[best], A = M.nodes[e.a], B = M.nodes[e.b];
     const P = { p: c.p, x: A.x + (B.x - A.x) * bt, y: A.y + (B.y - A.y) * bt };
     const n1 = M.nodes.push({ ...P }) - 1, n2 = M.nodes.push({ ...P }) - 1;
-    M.edges.push({ a: e.a, b: n1, len: e.len * bt, p: c.p }, { a: n2, b: e.b, len: e.len * (1 - bt), p: c.p });
+    const i = M.edges.push({ a: e.a, b: n1, len: e.len * bt, p: c.p, src: e.src ?? best }, { a: n2, b: e.b, len: e.len * (1 - bt), p: c.p, src: e.src ?? best });
+    if (M.edgeLabel.has(best)) { M.edgeLabel.set(i - 1, M.edgeLabel.get(best)); M.edgeLabel.set(i - 2, M.edgeLabel.get(best)); }
     e.cut = true;
   }
   for (const j of ed.joins || []) {
@@ -170,7 +201,7 @@ function linkPages(M) {
   const rowOf = g => (g.match(/^[A-Z]/) || [''])[0], colOf = g => +(g.match(/\d+$/) || [NaN])[0];
   refs.forEach((r, i) => refs.forEach((q, j) => {
     if (j <= i || r.page + shift !== q.p + 1 || q.page + shift !== r.p + 1 || r.net === q.net) return;
-    const common = r.labels.filter(s => q.labels.some(z => key(z) === key(s))).length;
+    const common = r.labels.filter(s => q.labels.some(z => wireKey(z) === wireKey(s))).length;
     const named = r.name && q.name && key(r.name) === key(q.name) ? 3 : 0;
     // tọa độ ô ghi trong tham chiếu phải trỏ đúng về phía bên kia (chấp nhận lệch 1 ô)
     const fit = (a, b) => { let s = 0; const g = b.grid; if (a.row && rowOf(g)) s += rowOf(g) === a.row ? 1 : Math.abs(rowOf(g).charCodeAt(0) - a.row.charCodeAt(0)) === 1 ? 0.3 : -0.7; if (a.col != null && !isNaN(colOf(g))) s += Math.abs(colOf(g) - a.col) <= 1 ? 1 : -0.5; return s; };
@@ -184,35 +215,36 @@ function linkPages(M) {
     if (used.has(c.i) || used.has(c.j)) continue;
     used.add(c.i); used.add(c.j);
     const r = refs[c.i], q = refs[c.j]; r.to = q; q.to = r;
-    M.links.push({ a: r.n, b: q.n, type: 'xref', cost: PASS_COST.xref + (c.s < 0.5 ? 2 : 0), sure: c.s >= 0.5, label: r.text });
+    M.links.push({ a: r.n, b: q.n, type: 'xref', cost: PASS_COST.xref + (c.s < 0.5 ? 2 : 0), sure: c.s >= 0.5, label: r.text, la: r.text, lb: q.text });
   }
   // tham chiếu một chiều: trang kia không ghi ngược lại, tìm nhãn giống nhau
   const byLabel = new Map();
-  M.nets.forEach((n, i) => n.labels.forEach(s => { const k = key(s); if (!byLabel.has(k)) byLabel.set(k, new Set()); byLabel.get(k).add(i); }));
+  M.nets.forEach((n, i) => n.labels.forEach(s => { const k = wireKey(s); if (!byLabel.has(k)) byLabel.set(k, new Set()); byLabel.get(k).add(i); }));
   M.byLabel = byLabel;
   const pageOfNet = i => M.nodes[M.netNode[i]].p;
   M.netNode = []; M.nodes.forEach((n, i) => { if (M.netNode[n.net] === undefined) M.netNode[n.net] = i; });
   refs.forEach(r => {
     if (r.to) return;
     for (const s of [...r.labels, ...(r.name ? [r.name] : [])]) {
-      const hit = [...(byLabel.get(key(s)) || [])].filter(i => i !== r.net && pageOfNet(i) === r.page + shift - 1);
-      if (hit.length === 1) { const b = labelNode(M, hit[0], s); M.links.push({ a: r.n, b, type: 'xref', cost: PASS_COST.xref + 0.5, sure: true, label: r.text }); r.to = { p: pageOfNet(hit[0]), n: b }; break; }
+      const hit = [...(byLabel.get(wireKey(s)) || [])].filter(i => i !== r.net && pageOfNet(i) === r.page + shift - 1);
+      if (hit.length === 1) { const b = labelNode(M, hit[0], s); M.links.push({ a: r.n, b, type: 'xref', cost: PASS_COST.xref + 0.5, sure: true, label: r.text, la: r.text }); r.to = { p: pageOfNet(hit[0]), n: b }; break; }
     }
   });
-  // cùng số dây ở chỗ khác. Số 1-2 chữ số quá phổ biến nên không tự nối.
-  for (const [k, set] of byLabel) {
-    if (set.size < 2 || set.size > 40 || /^\d{1,2}$/.test(k) || /^(?:PE|E|GND|N|L|\+|-|\u2212)$/.test(k)) continue;
-    const a = [...set], src = sourceOf(k);
+  // cùng số dây ở chỗ khác. Số có 1-2 chữ số, tên chỉ một chữ cái (pha A, B, C) quá phổ biến nên không tự nối.
+  for (const [w, set] of byLabel) {
+    const k = w.split('|')[0];
+    if (set.size < 2 || set.size > 40 || /^(?:\d{1,2}|[A-Z])$/.test(k) || /^(?:PE|GND|\+|-|\u2212)$/.test(k)) continue;
+    const own = i => M.nets[i].labels.find(s => wireKey(s) === w), a = [...set], src = sourceOf(own(a[0]));
     if (src && src.pol === 'E') continue;
-    const n = a.map(i => labelNode(M, i, k));
-    for (let i = 1; i < a.length; i++) M.links.push({ a: n[i - 1], b: n[i], type: 'samelabel', cost: PASS_COST.samelabel + (src ? 1 : 0), label: M.nets[a[i]].labels.find(s => key(s) === k) });
+    const n = a.map(i => labelNode(M, i, own(i)));
+    for (let i = 1; i < a.length; i++) M.links.push({ a: n[i - 1], b: n[i], type: 'samelabel', cost: PASS_COST.samelabel + (src ? 1 : 0), label: own(a[i]) });
   }
 }
 
 function labelNode(M, net, s) {
-  const k = key(s), p = M.nodes[M.netNode[net]].p, an = M.pages[p], F = M.firstNode[p];
-  for (const l of an.loose) if ((l.labels || []).some(z => key(z) === k) && M.nodes[F + l.n].net === net) return F + l.n;
-  for (const w of an.wireLabels) if (key(w.s) === k && M.nodes[F + an.edges[w.edge].a].net === net) return F + an.edges[w.edge].a;
+  const k = wireKey(s), p = M.nodes[M.netNode[net]].p, an = M.pages[p], F = M.firstNode[p];
+  for (const l of an.loose) if ((l.labels || []).some(z => wireKey(z) === k) && M.nodes[F + l.n].net === net) return F + l.n;
+  for (const z of M.labelAt) if (z.k === k && M.nodes[z.n].net === net) return z.n;
   return M.netNode[net];
 }
 
@@ -220,7 +252,7 @@ function labelNode(M, net, s) {
 
 function indexAll(M) {
   const I = M.index = [];
-  const add = o => { o.k = key(o.label); o.t = twin(o.k); o.f = fold(o.label); if (o.k || o.f) I.push(o); };
+  const add = o => { o.k = key(o.label); o.pol = poleOf(o.label); o.t = twin(o.k); o.f = fold(o.label); if (o.k || o.f) I.push(o); };
   const at = (p, x, y) => gridOf(M.pages[p].grid, x, y);
   M.pages.forEach((an, p) => { if (an) an._ref = new Map(); });
   for (const e of M.els) {
@@ -228,7 +260,7 @@ function indexAll(M) {
     const x = (e.box[0] + e.box[2]) / 2, y = (e.box[1] + e.box[3]) / 2, base = { p: e.p, x, y, at: at(e.p, x, y), el: e.id };
     const label = e.full || e.tag;
     if (!label) continue;
-    const w = { coil: 0, motor: 0, lamp: 0, load: 1, transformer: 1, device: 1.5, fuse: 2, contact: 2, terminal: 0.5, pinbox: 0.5, symbol: 6, link: 5, winding: 1 }[e.type] ?? 4;
+    const w = { coil: 0, motor: 0, lamp: 0, load: 1, transformer: 1, device: 1.5, fuse: 2, resistor: 2, contact: 2, terminal: 0.5, pinbox: 0.5, symbol: 6, link: 5, winding: 1 }[e.type] ?? 4;
     add({ ...base, kind: 'el', label, w: w + (e.part ? 4 : 0), what: describe(e) + (e.type === 'contact' ? ' ' + contactState(e.kind) : ''), pins: e.pins.map(q => q.name).filter(Boolean) });
     // tên kèm thông số, ví dụ "2QF1 C16": cho phép tìm riêng từng phần
     if (/\s/.test(label) && !e.full) for (const w2 of label.split(/\s+/)) if (looksTag(w2) && /\d/.test(w2)) { add({ ...base, kind: 'el', label: w2, w: w + 0.2, what: describe(e) }); break; }
@@ -266,10 +298,10 @@ export function search(M, text, limit = 60) {
   const w = WORDS.exec(fold(q.normalize('NFC')));
   if (w && q.normalize('NFC').length > w[0].length) { want = w[1] ? 'net' : w[2] ? 'coil' : w[3] ? 'contact' : w[4] ? 'terminal' : null; q = q.normalize('NFC').slice(w[0].length).trim(); }
   // "X1 5" nghĩa là hàng kẹp X1 cực 5; đồng thời thử cả "X15"
-  const ks = [...new Set([key(q.replace(/\s+/g, ':')), key(q)])].filter(Boolean), f = fold(q).trim(), ts = ks.map(twin);
+  const ks = [...new Set([key(q.replace(/\s+/g, ':')), key(q)])].filter(Boolean), f = fold(q).trim(), ts = ks.map(twin), pol = poleOf(q);
   const out = [];
   for (const o of M.index) {
-    if (onPage !== null && o.p !== onPage) continue;
+    if (onPage !== null && o.p !== onPage || pol && o.pol && o.pol !== pol) continue; // gõ -110VDC thì không đưa ra +110VDC
     let s = Infinity;
     ks.forEach((k, i) => {
       if (o.k === k) s = Math.min(s, i * 0.5);
@@ -287,7 +319,7 @@ export function search(M, text, limit = 60) {
   const seen = new Set();
   return out.filter(o => {
     if (o.kind === 'pin' && !o.exact) return false;
-    const k = o.kind === 'el' ? 'e' + o.el : o.kind === 'net' ? `n${o.p}:${o.k}` : `${o.kind}${o.p}:${o.k}:${Math.round(o.x)}:${Math.round(o.y)}`;
+    const k = o.kind === 'el' ? 'e' + o.el : o.kind === 'net' ? `n${o.p}:${o.k}${o.pol}` : `${o.kind}${o.p}:${o.k}:${Math.round(o.x)}:${Math.round(o.y)}`;
     if (seen.has(k)) return false; seen.add(k); return true;
   }).slice(0, limit);
 }

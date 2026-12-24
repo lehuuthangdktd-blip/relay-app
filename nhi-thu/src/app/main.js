@@ -3,7 +3,7 @@ import { normalize } from '../core/prims.js';
 import { analyze } from '../core/analyze.js';
 import { nameEverything, gridOf } from '../core/naming.js';
 import { buildModel, search, hitTest, nearestNode, describe, isLoad, contactState } from '../core/model.js';
-import { trace, toText, condition } from '../core/trace.js';
+import { trace, toText, condition, pinText, jumpText } from '../core/trace.js';
 import { key, polName } from '../core/labels.js';
 import { openFiles, openSample, FileError } from './loader.js';
 import { wantsScan, readScan } from './scan.js';
@@ -142,7 +142,7 @@ function path() {
   if (S.flip) return S.flip;
   let no = 0;
   const segs = b.segs.map(g => (g.gap ? { ...g, gap: [...g.gap].reverse() } : { ...g, from: g.to, to: g.from, edges: [...g.edges].reverse().map(e => ({ i: e.i, from: e.to, to: e.from })) }));
-  const steps = [...b.steps].reverse().map(s => (s.kind === 'seg' ? { ...s, no: ++no } : s.kind === 'el' ? { ...s, pinIn: s.pinOut, pinOut: s.pinIn } : s.kind === 'jump' ? { ...s, p: s.from, from: s.p, x: S.M.nodes[0]?.x, at: '' } : s));
+  const steps = [...b.steps].reverse().map(s => (s.kind === 'seg' ? { ...s, no: ++no } : s.kind === 'el' ? { ...s, pinIn: s.pinOut, pinOut: s.pinIn } : s.kind === 'jump' ? { ...s, p: s.from, from: s.p, label: s.label2, label2: s.label, x: S.M.nodes[0]?.x, at: '' } : s));
   // điểm đến của bước chuyển trang khi đi ngược là đầu dây ở trang trước
   steps.forEach((s, i) => { if (s.kind === 'jump') { const n = steps.slice(i + 1).find(z => z.p === s.p); s.x = n ? n.x : 0; s.y = n ? n.y : 0; } });
   return (S.flip = { ...b, segs, steps });
@@ -152,6 +152,7 @@ function path() {
 
 function showPage(i) { S.page = Math.max(0, Math.min(S.doc.pages.length - 1, i)); V.setPage(S.doc.pages[S.page]); bar(); V.changed(); }
 function inset() { const b = narrow.matches ? (S.solo ? 0 : $('panel').classList.contains('open') ? 0 : $('panel').offsetHeight) : 0; document.documentElement.style.setProperty('--sheet', b + 'px'); V.inset = { l: 0, t: 0, r: 0, b: b + 58 }; }
+const cap = s => s[0].toUpperCase() + s.slice(1);
 const grow = (b, m) => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
 const uni = l => l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
 
@@ -204,17 +205,24 @@ function rows(r) {
     else if (s.kind === 'term') { main = s.s || 'Cực không ghi tên'; sub = 'cực đấu dây'; loc = where(s); }
     else if (s.kind === 'el') {
       const c = condition(s), e = S.M.els[s.el], d = driver(e);
-      main = [s.s || s.what, s.pinIn || s.pinOut ? `${s.pinIn || '?'}-${s.pinOut || '?'}` : ''].filter(Boolean).join('  ');
+      main = [s.s || cap(s.what) + ' không ghi tên', pinText(s)].filter(Boolean).join('  ');
       sub = [s.s ? s.what : '', e.zone ? 'trong ' + e.zone : '', c?.state].filter(Boolean).join(', '); if (c?.need) sub = [sub, ', ', h('em', null, c.need)];
       if (s.guess) { cls += ' guess'; sub = 'bên trong thiết bị không vẽ mạch, phần này là phỏng đoán'; }
       loc = where(s); if (d) also = h('button', { type: 'button', cls: 'also', onclick: () => pick(hitOf(d)) }, `Xem cuộn ${d.tag}, trang ${d.p + 1}`);
-    } else if (s.kind === 'jump') { main = s.p === s.from ? 'Nối sang chỗ khác cùng trang' : `Sang trang ${s.p + 1}`; sub = (s.label ? 'theo ký hiệu ' + s.label : 'nối tay') + (s.sure ? '' : ', suy luận theo số dây trùng nhau, cần kiểm tra'); if (!s.sure) cls += ' guess'; }
+    } else if (s.kind === 'jump') { main = s.p === s.from ? 'Nối sang chỗ khác cùng trang' : `Sang trang ${s.p + 1}`; sub = jumpText(s) + (s.sure ? '' : ', suy luận theo số dây trùng nhau, cần kiểm tra'); if (!s.sure) cls += ' guess'; }
     else { main = nameEnd(s); sub = s.what + ', vị trí cần xem'; loc = where(s); }
     const on = S.step === s;
     return h('li', { cls: cls + (on ? ' on' : ''), 'aria-current': on ? 'step' : null, 'data-i': i }, h('button', { type: 'button', onclick: () => { show(s); if (narrow.matches) openSheet(false); } }, h('i', { 'aria-hidden': 'true' }, icon), h('div', null, h('b', null, main), h('span', null, sub)), h('small', null, loc)), also);
   });
 }
 const hitOf = e => ({ kind: 'el', el: e.id, p: e.p, x: (e.box[0] + e.box[2]) / 2, y: (e.box[1] + e.box[3]) / 2, at: gridOf(S.M.pages[e.p].grid, (e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2), label: e.full || e.tag || '', what: describe(e) });
+
+/** Cảnh báo khi một dây trên đường mạch đang nối chung cả hai cực. */
+function clash(r) {
+  const nets = r && new Set(r.segs.flatMap(g => g.edges.map(e => S.M.nodes[S.M.edges[e.i].a].net))), c = S.M.conflicts.find(c => !r || nets.has(c.net)); if (!c) return null;
+  return h('div', { cls: 'note warn' }, h('p', null, h('b', null, 'Có thể nối nhầm. '), `Mạch này đang nối chung ${c.a.s} (${where(at(c.a))}) với ${c.b.s} (${where(at(c.b))}). Mở "Xem các mạch đã nhận ra" để tìm chỗ chạm, rồi dùng "Cắt dây".`));
+}
+const at = o => ({ ...o, at: gridOf(S.M.pages[o.p].grid, o.x, o.y) });
 
 /** Tên các phần tử làm cho nhánh này khác các nhánh còn lại. */
 function branchHint(l, k) {
@@ -227,7 +235,7 @@ function chips(list, cur, same) {
   const isCur = o => o === cur || (cur && o.kind === cur.kind && o.el === cur.el && o.pin === cur.pin && o.p === cur.p && Math.abs(o.x - cur.x) < 1 && Math.abs(o.y - cur.y) < 1);
   // danh sách dài thì chỉ hiện vài mục đầu và mục đang chọn
   const LIM = 4, short = list.length > LIM + 1 && !S.all, i0 = list.findIndex(isCur), view = short ? list.filter((o, i) => i < LIM - (i0 >= LIM ? 1 : 0) || i === i0) : list;
-  const text = o => (same ? [o.what[0].toUpperCase() + o.what.slice(1) + (o.pins?.length ? ' ' + o.pins.slice(0, 3).join('-') : ''), where(o)] : [o.label, `${o.what}, ${where(o)}`]);
+  const text = o => (same ? [cap(o.what) + (o.pins?.length ? ' ' + o.pins.slice(0, 3).join('-') : ''), where(o)] : [o.label, `${o.what}, ${where(o)}`]);
   return h('div', { cls: 'chips' }, view.map(o => h('button', { type: 'button', 'aria-pressed': String(!!isCur(o)), onclick: () => pick(o, { fresh: true, keepHits: true }) }, text(o)[0], h('small', null, text(o)[1]))), short && h('button', { type: 'button', cls: 'moreb', onclick: () => { S.all = true; render(); } }, `Thêm ${list.length - view.length} vị trí`));
 }
 
@@ -244,7 +252,7 @@ function render() {
     inset(); return;
   }
   // ---- vị trí ----
-  put(B, h('div', { cls: 'goal' }, h('div', null, h('h2', null, x.label || (x.what[0].toUpperCase() + x.what.slice(1))), h('p', null, [x.label ? x.what : '', x.p != null ? where(x) : ''].filter(Boolean).join(', '))), S.stack.length > 0 && h('button', { type: 'button', cls: 'plain', onclick: back }, 'Quay lại')));
+  put(B, h('div', { cls: 'goal' }, h('div', null, h('h2', null, x.label || cap(x.what)), h('p', null, [x.label ? x.what : '', x.p != null ? where(x) : ''].filter(Boolean).join(', '))), S.stack.length > 0 && h('button', { type: 'button', cls: 'plain', onclick: back }, 'Quay lại')));
   if (S.hits.length > 1) put(B, h('div', { cls: 'sect' }, h('h3', null, S.hits[0].exact ? `${S.hits.length} vị trí cùng tên` : 'Vị trí gần giống'), chips(S.hits, x, S.hits[0].exact)));
   if (x.kind === 'zone') { const list = M.els.filter(e => e.p === x.p && e.zone === x.label && (e.tag || e.full)).slice(0, 40).map(hitOf); put(B, h('div', { cls: 'sect' }, h('h3', null, 'Chọn phần tử bên trong để dò'), list.length ? chips(list) : h('p', { cls: 'hint' }, 'Khung này không có phần tử nào được nhận ra.'))); inset(); return; }
   if (x.kind === 'page') { inset(); return; }
@@ -260,6 +268,7 @@ function render() {
     const ps = r.steps.map(s => s.p).filter((p, i, a) => i === 0 || p !== a[i - 1]);
     if (ps.length > 1) put(B, h('div', { cls: 'sect' }, h('h3', null, 'Đi qua các trang'), h('div', { cls: 'chips' }, ps.map((p, i) => h('button', { type: 'button', onclick: () => { S.step = null; mark(); inset(); showPage(p); const b = boxOnPage(r, p); V.fit(b && grow(b, 5 * M.pages[p].u), { max: 30 / M.pages[p].u }); if (narrow.matches) openSheet(false); } }, `Trang ${p + 1}`)))));
     put(B, h('ol', { cls: 'run' + (S.side === 'back' ? ' back' : '') }, rows(r)));
+    const bad = clash(r); if (bad) put(B, bad);
     if (r.inferred.length) put(B, h('div', { cls: 'note warn' }, h('p', null, `Có ${r.inferred.length} chỗ màu vàng là suy luận, bản vẽ không thể hiện rõ. Hãy kiểm tra lại các chỗ đó.`)));
     if (r.source.kind === 'ref') put(B, h('div', { cls: 'note warn' }, h('p', null, `Dây đi tiếp theo tham chiếu "${r.source.s}" nhưng trang đó không có trong file. Hãy mở thêm tờ bản vẽ đó (chọn nhiều file cùng lúc).`)));
     put(B, h('div', { cls: 'acts' }, h('button', { type: 'button', cls: 'main', onclick: copySteps }, 'Sao chép các bước'), h('button', { type: 'button', cls: 'plain', onclick: () => image(false) }, 'Lưu ảnh'), canShare() && h('button', { type: 'button', cls: 'plain', onclick: () => image(true) }, 'Chia sẻ')));

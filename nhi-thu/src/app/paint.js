@@ -85,7 +85,8 @@ export function paintTrace(c, t, p, o) {
   const pts = new Map(), P = g => { if (!pts.has(g)) pts.set(g, segPoints(M, g)); return pts.get(g); };
   // chữ thuộc về đường mạch (tên phần tử, số chân, số dây): giữ rõ và không để số thứ tự đè lên
   const elOn = new Set(), edOn = new Set(), ndOn = new Set(), N0 = M.firstNode[p]; let base = 0; for (let i = 0; i < p; i++) base += M.pages[i]?.edges.length || 0;
-  for (const r of paths) { for (const s of r.steps) if (s.p === p) for (const id of s.els || (s.el != null ? [s.el] : [])) elOn.add(M.els[id].local); for (const g of r.segs) if (g.p === p) for (const e of g.edges) { edOn.add(e.i - base); ndOn.add(e.from - N0); ndOn.add(e.to - N0); } }
+  const local = i => (M.edges[i].src ?? i) - base; // đoạn dây trên trang ứng với đoạn trong mô hình (có thể đã tách tại chỗ ghi số dây)
+  for (const r of paths) { for (const s of r.steps) if (s.p === p) for (const id of s.els || (s.el != null ? [s.el] : [])) elOn.add(M.els[id].local); for (const g of r.segs) if (g.p === p) for (const e of g.edges) { edOn.add(local(e.i)); ndOn.add(e.from - N0); ndOn.add(e.to - N0); } }
   const labels = an.texts.filter(x => x.on && ((x.on.e !== undefined && elOn.has(x.on.e)) || (x.on.edge !== undefined && edOn.has(x.on.edge)) || (x.on.n !== undefined && ndOn.has(x.on.n)))).map(x => x.box);
   c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
   if (paths.length) {
@@ -124,20 +125,20 @@ export function paintTrace(c, t, p, o) {
     const color = r === back ? INK.back : o.color || INK.feed;
     for (const s of r.steps) {
       if (s.p !== p) continue;
-      if (s.kind === 'el') for (const id of s.els) { boxPath(c, M.els[id].box, t, Math.max(3, 0.45 * k)); c.fillStyle = s.guess ? 'rgba(255,180,0,.16)' : r === back ? 'rgba(10,92,255,.08)' : 'rgba(230,38,31,.08)'; c.fill(); c.strokeStyle = s.guess ? INK.warn : color; c.lineWidth = 1.6; c.stroke(); }
+      if (s.kind === 'el') for (const id of s.els) { boxPath(c, M.els[id].box, t, Math.max(2.5, 0.28 * k)); c.fillStyle = s.guess ? 'rgba(255,180,0,.16)' : r === back ? 'rgba(10,92,255,.08)' : 'rgba(230,38,31,.08)'; c.fill(); c.strokeStyle = s.guess ? INK.warn : color; c.lineWidth = 1.6; c.stroke(); }
       if (s.kind === 'term') { const e = M.els[s.el], x = (e.box[0] + e.box[2]) / 2 * t.s + t.x, y = (e.box[1] + e.box[3]) / 2 * t.s + t.y; c.beginPath(); c.arc(x, y, Math.max(4, 0.55 * k), 0, 7); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = color; c.lineWidth = Math.max(2, lw * 0.7); c.stroke(); }
     }
     if (r.source.p === p) {
       // nhãn nguồn ghi giữa dây: tô luôn phần dây từ chỗ ghi nhãn đến đầu đoạn 1; nếu đoạn 1 đã chứa chỗ đó thì đặt dấu ở đầu đoạn
-      const n0 = M.nodes[r.source.n], q0 = [r.source.x, r.source.y], inSeg = r.source.edge !== undefined && r.segs.some(g => g.edges.some(e => e.i === r.source.edge + base)), at = inSeg ? [n0.x, n0.y] : q0;
+      const n0 = M.nodes[r.source.n], q0 = [r.source.x, r.source.y], inSeg = r.source.edge !== undefined && r.segs.some(g => g.edges.some(e => local(e.i) === r.source.edge)), at = inSeg ? [n0.x, n0.y] : q0;
       if (!inSeg && r.source.edge !== undefined) { poly(c, [q0, [n0.x, n0.y]], t); c.strokeStyle = color; c.lineWidth = lw; c.stroke(); }
       const x = at[0] * t.s + t.x, y = at[1] * t.s + t.y, z = Math.max(6, Math.min(11, 0.7 * k)); c.beginPath(); c.arc(x, y, z, 0, 7); c.fillStyle = color; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke(); }
   }
   // vị trí cần tìm
   const tg = (main || back)?.steps.find(s => s.kind === 'target');
   if (tg && tg.p === p) {
-    if (tg.el != null) { boxPath(c, M.els[tg.el].box, t, Math.max(4, 0.5 * k)); c.lineWidth = 6; c.strokeStyle = '#fff'; c.stroke(); c.lineWidth = 3; c.strokeStyle = INK.dark; c.stroke(); }
-    else { c.beginPath(); c.arc(tg.x * t.s + t.x, tg.y * t.s + t.y, Math.max(8, 1.1 * k), 0, 7); c.lineWidth = 6; c.strokeStyle = '#fff'; c.stroke(); c.lineWidth = 3; c.strokeStyle = INK.dark; c.stroke(); }
+    if (tg.el != null) { boxPath(c, M.els[tg.el].box, t, Math.max(3, 0.24 * k)); c.lineWidth = 5; c.strokeStyle = '#fff'; c.stroke(); c.lineWidth = 3; c.strokeStyle = INK.dark; c.stroke(); }
+    else { c.beginPath(); c.arc(tg.x * t.s + t.x, tg.y * t.s + t.y, Math.max(7, Math.min(13, 0.42 * k)), 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 6; c.strokeStyle = '#fff'; c.stroke(); c.lineWidth = 4; c.strokeStyle = INK.dark; c.stroke(); } // vòng nhỏ để không che số dây
   }
   const act = o.step, cur = act?.path;
   // đoạn hoặc phần tử đang xem

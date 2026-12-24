@@ -148,17 +148,24 @@ export function trace(M, target, { branches = 10 } = {}) {
   }
   const res = { target, el: S.el, feed: [], back: [] };
   const fp = S.pins[pick.i], bp = S.pins[pick.j];
-  if (F[pick.i].path) {
-    const all = kShortest(M, fp, F[pick.i], gf, { banEl, side: 'feed', k: branches });
-    res.feed = all.map(r => render(M, r, 'feed', S, fp));
-  }
+  let all = F[pick.i].path ? kShortest(M, fp, F[pick.i], gf, { banEl, side: 'feed', k: branches }) : [];
   // đường về không dùng lại phần tử đã đi qua ở đường cấp
   if (F[pick.i].path) {
     const usedEl = new Set([...banEl, ...F[pick.i].path.filter(h => h.e.el !== undefined).map(h => h.e.el)]);
-    const again = shortest(M, [{ net: bp.net, n: bp.n }], gb, { banEl: usedEl, side: 'return', banNet: banFor(M, 'return', new Set([bp.net])) });
+    const look = banEdge => shortest(M, [{ net: bp.net, n: bp.n }], gb, { banEl: usedEl, side: 'return', banNet: banFor(M, 'return', new Set([bp.net])), banEdge });
+    // vị trí nằm trên dây: đường về phải rời đi ở phía khác với phía nguồn cấp tới
+    const D = S.pins.length === 1 ? beyond(M, F[pick.i], bp) : null;
+    let again = D ? look((n, e) => n === bp.net && !D.has(e.na)) : look();
+    if (!again.path && D) again = look();
     if (again.path || bp.net !== fp.net) B[pick.j] = again;
     else if (B[pick.j].path && B[pick.j].path.length) B[pick.j] = again;
   }
+  // vị trí là cực hoặc dây: bỏ nhánh đi vòng rồi quay ngược lên từ phía phụ tải, nếu còn nhánh đi xuôi
+  if (all.length > 1 && fp.net === bp.net) {
+    const near = r => { const h = (r.path || []).find(h => h.e.el === undefined || M.els[h.e.el].type !== 'textgap'); return h && (h.e.el !== undefined ? 'e' + h.e.el : 'l' + [h.e.na, h.e.nb].sort((x, y) => x - y)); };
+    const down = near(B[pick.j]), ok = all.filter(r => near(r) !== down); if (down && ok.length) all = ok;
+  }
+  res.feed = all.map(r => render(M, r, 'feed', S, fp));
   if (B[pick.j].path) res.back = [render(M, B[pick.j], 'return', S, bp)];
   res.feedPin = fp; res.backPin = bp;
   res.pins = S.pins.map((q, i) => ({ ...q, feed: F[i].cost, back: B[i].cost }));
@@ -168,6 +175,15 @@ export function trace(M, target, { branches = 10 } = {}) {
   if (f0 && f0.loads.length && b0 && !b0.loads.length && b0.cost < f0.cost) res.side = 'return';
   else if (b0 && !b0.steps.some(s => s.kind === 'el') && f0 && f0.cost > LOAD_COST) res.side = 'return';
   return res;
+}
+
+/** Các nút dây nằm phía bên kia của vị trí, nhìn từ nguồn cấp. */
+function beyond(M, r, pin) {
+  const from = r.path.length ? r.path[0].e.na : M.nets[pin.net].src.find(s => isFeed(s.pol))?.n; if (from === undefined) return null;
+  const up = new Set((wirePath(M, from, pin.n) || []).map(z => z.i)); if (!up.size) return null;
+  const D = new Set([pin.n]), Q = [pin.n];
+  while (Q.length) { const n = Q.pop(); for (const i of M.adj[n]) { if (up.has(i)) continue; const e = M.edges[i], o = e.a === n ? e.b : e.a; if (!D.has(o)) { D.add(o); Q.push(o); } } }
+  return D;
 }
 
 /** Các nhánh song song: thuật toán Yen, bỏ nhánh phải đi qua phụ tải khác. */
@@ -302,7 +318,8 @@ function render(M, r, side, S, pin) {
       }
     } else {
       const l = h.link;
-      steps.push({ kind: 'jump', how: l.type, label: l.label, sure: l.sure !== false && l.type !== 'samelabel', from: M.nodes[h.nb].p, ...place(h.na) });
+      const out = l.a === h.nb ? l.la : l.lb, into = l.a === h.nb ? l.lb : l.la; // chữ ghi ở đầu dây rời đi và đầu dây tiếp nối
+      steps.push({ kind: 'jump', how: l.type, label: out || (into ? '' : l.label), label2: into || '', sure: l.sure !== false && l.type !== 'samelabel', from: M.nodes[h.nb].p, ...place(h.na) });
       if (M.nodes[h.na].p === M.nodes[h.nb].p) segs.push({ gap: [h.nb, h.na], edges: [], p: M.nodes[h.na].p, inferred: true });
     }
     at = h.na;
@@ -344,12 +361,6 @@ function mergeGaps(M, steps, segs) {
 /** Số dây của một đoạn: ưu tiên nhãn nằm ngay trên đoạn đó, sau đó đến nhãn chung của net. */
 export function wireLabelFor(M, net, edges) {
   if (net === undefined) return '';
-  const p = M.nodes[M.netNode[net]].p, an = M.pages[p];
-  if (!M.edgeLabel) {
-    M.edgeLabel = new Map();
-    let base = 0;
-    M.pages.forEach(a => { if (!a) return; for (const w of a.wireLabels) M.edgeLabel.set(base + w.edge, w.s); base += a.edges.length; });
-  }
   for (const h of edges) if (M.edgeLabel.has(h.i)) return M.edgeLabel.get(h.i);
   return M.nets[net].labels[0] || '';
 }
@@ -372,8 +383,22 @@ function openEnds(M, seen) {
 export function condition(s) {
   if (s.kind !== 'el') return null;
   if (s.what === 'áp tô mát' || s.what === 'cầu chì') return { state: '', need: s.what === 'cầu chì' ? 'phải còn tốt' : 'phải đang đóng' };
+  if (s.what === 'con nối') return { state: '', need: 'phải đang nối' };
   if (!s.contact) return null;
   return { state: contactState(s.contact), need: s.contact === 'NO' ? 'phải đóng lại' : s.contact === 'NC' ? 'phải giữ nguyên' : 'phải nằm đúng phía' };
+}
+
+/** Cách ghi chân của một bước: "13-14", chỉ "26" khi biết một chân, để trống khi tên đã gồm số chân. */
+export function pinText(s) {
+  const { pinIn: a, pinOut: b } = s;
+  if (a && b) return a === b ? a : `${a}-${b}`;
+  const q = a || b; return !q || (s.s || '').endsWith(':' + q) ? '' : q;
+}
+/** Dấu hiệu để tìm chỗ nối tiếp ở trang khác. */
+export function jumpText(s) {
+  const at = `trang ${s.p + 1}`;
+  if (s.how === 'manual') return 'nối tay';
+  return (s.label ? `theo ký hiệu ${s.label}` : '') + (s.label2 && s.label2 !== s.label ? `${s.label ? ', ' : ''}tìm chỗ ghi ${s.label2} ở ${at}` : '');
 }
 
 /** Bản chữ thuần của một đường mạch, để sao chép gửi Zalo. */
@@ -387,8 +412,8 @@ export function toText(M, res, k = 0) {
     if (s.kind === 'source') L.push(`Nguồn: ${s.s || 'chưa rõ tên'} (${loc(s)})`);
     else if (s.kind === 'seg') L.push(`Đoạn ${++i}: dây ${s.wire || '(không ghi số)'}`);
     else if (s.kind === 'term') L.push(`   tới cực ${s.s || 'không ghi tên'} (${loc(s)})`);
-    else if (s.kind === 'el') L.push(`   qua ${s.what} ${s.s}${s.pinIn || s.pinOut ? ` chân ${s.pinIn || '?'}-${s.pinOut || '?'}` : ''}${(c => (c ? ', ' + [c.state, c.need].filter(Boolean).join(', ') : ''))(condition(s))} (${loc(s)})`.replace(/  +(?=\S)/g, (z, o) => (o ? ' ' : z)));
-    else if (s.kind === 'jump') L.push(`   chuyển sang trang ${s.p + 1}${s.label ? ' theo ký hiệu ' + s.label : ''}${s.sure ? '' : ' (suy luận theo nhãn, cần kiểm tra)'}`);
+    else if (s.kind === 'el') L.push(`   qua ${s.what} ${s.s || 'không ghi tên'}${pinText(s) ? ' chân ' + pinText(s) : ''}${(c => (c ? ', ' + [c.state, c.need].filter(Boolean).join(', ') : ''))(condition(s))} (${loc(s)})`.replace(/  +(?=\S)/g, (z, o) => (o ? ' ' : z)));
+    else if (s.kind === 'jump') L.push(`   ${s.p === s.from ? 'nối sang chỗ khác cùng trang' : `chuyển sang trang ${s.p + 1}`}${jumpText(s) ? ' ' + jumpText(s) : ''}${s.sure ? '' : ' (suy luận theo nhãn, cần kiểm tra)'}`);
     else if (s.kind === 'target') L.push(`Vị trí: ${s.what} ${s.s}${s.pin ? ' chân ' + s.pin : ''} (${loc(s)})`);
   }
   return L.join('\n');

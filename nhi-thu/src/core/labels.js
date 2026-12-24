@@ -52,6 +52,9 @@ export function sourceOf(s) {
   return null;
 }
 
+/** Khóa so số dây, tên điện thế giữa các chỗ. Giữ dấu + và - của nguồn: +110VDC và -110VDC là hai cực khác nhau. */
+export const poleOf = s => { const r = sourceOf(s); return r && !r.vague && (r.pol === '+' || r.pol === '-') ? r.pol : ''; };
+export const wireKey = s => { const p = poleOf(s); return key(s) + (p ? '|' + p : ''); };
 export const isReturn = p => p === '-' || p === 'N';
 export const isFeed = p => p === '+' || p === 'L';
 /** Cực đối của một cực nguồn. */
@@ -94,6 +97,11 @@ export const twin = k => k.replace(/[OQ]/g, '0').replace(/[IL]/g, '1').replace(/
 
 /** Khóa chuyển mạch hay nút ấn, theo tiền tố tên thường dùng. */
 export const switchName = tag => { const k = key(tag || ''), t = k.replace(/^\d{0,2}(?=[A-Z])/, ''); return /^43/.test(k) || /^(?:SA|CS|KK|QK|TW|HS)/.test(t) ? 'khóa chuyển mạch' : /^(?:SB|PB|AN|BA|BS)/.test(t) ? 'nút ấn' : 'khóa, nút ấn'; };
+/** Con nối (liên kết) trong mạch bảo vệ: LP1, 1KLP2, 1CLP1, XB3, QP1, CN2. */
+export const isLinkPlate = tag => /^\d{0,2}(?:[KCGZF]?LP|XB|QP|LK|CN|LINK)\d*[A-Z]?$/.test(key(tag || '').replace(/^\d{1,2}-/, ''));
+export const isResistor = tag => /^\d{0,2}R[FSHX]?\d*$/.test(key(tag || ''));
+/** Tên thường đặt cho cuộn đóng, cuộn cắt, rơ le: dùng khi hình vẽ là ô chữ nhật nằm dọc theo dây. */
+export const isCoilName = tag => { const t = key(tag || ''); return kindByTag(t) === 'relay' || /^\d{0,2}(?:HC|HQ|TQ|TC|CC|YC|YT|Y|SQ|LQ|[A-Z]{1,3}J)\d*[A-Z]?$/.test(t); };
 /** Loại thiết bị suy theo tiền tố tên, chỉ để gọi tên cho dễ hiểu. */
 export function kindByTag(tag) {
   const t = key(tag || '');
