@@ -56,7 +56,7 @@ function shortest(M, starts, goal, { banNet, banEl, banEdge, side, maxCost = 400
     if (g !== null && d + g < bc) { bc = d + g; best = n; }
     if (goal.stop && goal.stop(n) && !prev.get(n).start) continue;
     for (const e of G[n]) {
-      if (done.has(e.to) || (e.el !== undefined && banEl && banEl.has(e.el)) || (banNet && banNet(e.to)) || (banEdge && banEdge(n, e))) continue;
+      if (done.has(e.to) || (e.el !== undefined && banEl && banEl.has(e.el)) || (banNet && banNet(e.to)) || (banEdge && banEdge(n, e)) || (e.link?.g !== undefined && M.home >= 0 && e.link.g !== M.home)) continue;
       // đường về cực âm đi qua phụ tải là bình thường; đường từ nguồn đi qua phụ tải khác là bất thường
       const c = d + (side === 'return' && e.el !== undefined && (e.guess || isLoad(M.els[e.el])) ? 6 + (e.guess ? e.cost - GUESS_COST : 0) : e.cost);
       if (c < (dist.get(e.to) ?? Infinity)) { dist.set(e.to, c); prev.set(e.to, { from: n, e }); H.push(c, e.to); }
@@ -90,7 +90,7 @@ function goalFor(M, side, { prefer, userOnly } = {}) {
     // cuộn thứ cấp biến dòng, biến điện áp cũng là nguồn của mạch đo lường và bảo vệ
     for (const e of M.els) if (e.type === 'winding' || e.type === 'transformer') for (const q of e.pins) { const i = M.nodes[q.n].net; if (!cost.has(i)) cost.set(i, e.type === 'winding' ? 45 : 30); }
     // dây đi sang trang không có trong file
-    for (const r of M.refs) if (!r.to && !cost.has(r.net) && r.page + M.pageShift - 1 !== r.p) cost.set(r.net, 32 + (r.page + M.pageShift - 1 > r.p ? 3 : 0));
+    for (const r of M.refs) if (!r.to && !cost.has(r.net) && r.goal !== r.p) cost.set(r.net, 32 + (r.goal > r.p ? 3 : 0));
   }
   const g = n => cost.get(n) ?? null;
   g.cost = cost;
@@ -119,7 +119,7 @@ function startsOf(M, target) {
  * Trả về { feed:[đường...], back:[đường...], note, target } trong đó mỗi đường gồm source, steps, segs, needs, cost.
  */
 export function trace(M, target, { branches = 10 } = {}) {
-  const S = startsOf(M, target);
+  const S = startsOf(M, target); M.home = M.group[target.p ?? (S?.pins[0] ? M.nodes[S.pins[0].n].p : 0)] ?? -1; // cụm trang đang xét
   if (!S || !S.pins.length) return { feed: [], back: [], reason: 'khong-co-day' };
   const banEl = new Set(S.el && S.el.type !== 'terminal' && S.el.type !== 'pinbox' ? [S.el.id] : []);
   const gf = goalFor(M, 'feed'), gb = goalFor(M, 'return');
@@ -273,7 +273,7 @@ function render(M, r, side, S, pin) {
   for (const s of srcs) { const w = wirePath(M, s.n, lastNode); if (!w) continue; const len = w.reduce((x, h) => x + M.edges[h.i].len, 0) - (s.end ? 5 : 0) - (s.user ? 1000 : 0) + (s.strong ? 0 : 3); if (len < bestLen) { bestLen = len; source = { ...s, kind: 'label' }; } }
   if (!source) {
     const el = M.els.find(e => (e.type === 'transformer' || e.type === 'winding') && e.pins.some(q => M.nodes[q.n].net === goalNet));
-    const ref = M.refs.find(z => !z.to && z.net === goalNet && z.page + M.pageShift - 1 !== z.p);
+    const ref = M.refs.find(z => !z.to && z.net === goalNet && z.goal !== z.p);
     if (ref) source = { kind: 'ref', n: ref.n, p: ref.p, x: ref.x, y: ref.y, s: ref.text, pol: null };
     else if (el) { const q = el.pins.find(z => M.nodes[z.n].net === goalNet); source = { kind: 'el', el: el.id, n: q.n, p: el.p, x: M.nodes[q.n].x, y: M.nodes[q.n].y, s: el.tag || describe(el), pol: null }; }
     else source = { kind: 'node', n: lastNode, p: M.nodes[lastNode].p, x: M.nodes[lastNode].x, y: M.nodes[lastNode].y, s: '', pol: null };

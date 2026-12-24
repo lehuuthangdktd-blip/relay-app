@@ -34,7 +34,7 @@ export const contactState = kind => ({ NO: 'thường mở', NC: 'thường đó
 
 /**
  * ans: danh sách kết quả nameEverything() theo trang (có thể có phần tử null nếu trang chưa đọc).
- * edits: { joins, cuts, tags, sources, pageShift } do người dùng chỉnh tay.
+ * edits: { joins, cuts, tags, sources, groups } do người dùng chỉnh tay.
  */
 export function buildModel(ans, edits = {}) {
   const M = { pages: ans, nodes: [], edges: [], els: [], firstNode: [], firstEl: [], links: [], edits };
@@ -73,6 +73,7 @@ export function buildModel(ans, edits = {}) {
   });
   for (const s of edits.sources || []) { const h = nearestNode(M, s.p, s.x, s.y, 3); if (h) addSource(M, { p: s.p, n: h.n, x: h.x, y: h.y, s: s.s || (s.pol === '-' ? 'Nguồn (-)' : 'Nguồn (+)'), pol: s.pol, strong: true, user: true }); }
 
+  groupPages(M);
   linkPages(M);
   indexAll(M);
   // một mạch mang cả hai cực là dấu hiệu nối nhầm, trên bản vẽ hoặc do nhận dạng
@@ -180,32 +181,88 @@ function applyEdits(M, ed) {
   }
 }
 
+/**
+ * Bộ bản vẽ nhiều ngăn lộ, nhiều tủ thường lặp lại cùng một sơ đồ với cùng số dây: dây 101 của tủ này không phải
+ * dây 101 của tủ kia. Chia các trang thành cụm và chỉ nối số dây trùng nhau trong cùng một cụm.
+ * M.group[trang] là số cụm, -1 là trang dùng chung, nối được với mọi cụm. edits.groups do người dùng khai báo.
+ */
+function groupPages(M) {
+  const n = M.pages.length; M.group = new Array(n).fill(0); M.groups = [];
+  const set = list => { if (list.length < 2) return; M.group.fill(-1); M.groups = list; list.forEach((l, i) => l.forEach(p => { M.group[p] = i; })); };
+  if (M.edits.groups) return set(M.edits.groups.map(l => l.filter(p => p >= 0 && p < n)).filter(l => l.length));
+  if (n < 2) return;
+  const W = M.pages.map(() => new Set()), E = M.pages.map(() => new Set()), P = M.pages.map(() => []); // nhãn dây và cực, tên thiết bị, chỗ đặt ký hiệu
+  const wire = (p, s) => { if (!sourceOf(s)) W[p].add(wireKey(s)); };
+  for (const z of M.labelAt) wire(z.p, z.s);
+  M.pages.forEach((an, p) => { if (an) for (const l of an.loose) for (const s of l.labels || []) wire(p, s); });
+  for (const e of M.els) {
+    if (e.type === 'terminal') { if (e.full || e.tag) W[e.p].add('T' + key(e.full || e.tag)); continue; }
+    if (e.type === 'textgap' || e.type === 'pinbox') continue;
+    if (e.tag) E[e.p].add(key(e.tag)); const an = M.pages[e.p]; P[e.p].push([e.type, (e.box[0] + e.box[2]) / 2 / an.w, (e.box[1] + e.box[3]) / 2 / an.h]);
+  }
+  const jac = (a, b) => { let c = 0; for (const x of a) if (b.has(x)) c++; return c / Math.max(1, a.size + b.size - c); };
+  const place = (a, b) => { const used = new Set(); let c = 0; for (const [t, x, y] of a) { const i = b.findIndex((z, i) => !used.has(i) && z[0] === t && Math.abs(z[1] - x) < 0.012 && Math.abs(z[2] - y) < 0.017); if (i >= 0) { used.add(i); c++; } } return c / Math.max(1, a.length, b.length); };
+  const same = (p, q) => { if (Math.min(W[p].size, W[q].size) < 3) return false; const w = jac(W[p], W[q]); if (w < 0.6) return false; return Math.max(E[p].size, E[q].size) < 3 ? w >= 0.8 : jac(E[p], E[q]) >= 0.6 || place(P[p], P[q]) >= 0.7; };
+  const cls = [];
+  for (let p = 0; p < n; p++) { const c = cls.find(c => same(c[0], p)); if (c) c.push(p); else cls.push([p]); }
+  const multi = cls.filter(c => c.length > 1); if (!multi.length) return;
+  let list = [];
+  if (multi.every(c => c.length === multi[0].length)) list = multi[0].map((_, i) => multi.map(c => c[i])); // tờ thứ i của mỗi loại thuộc tủ thứ i
+  else { // số tờ không đều: gặp lại loại sơ đồ đã có trong cụm đang xét thì sang cụm mới
+    const of = new Map(); multi.forEach((c, i) => c.forEach(p => of.set(p, i))); let has = null;
+    for (let p = 0; p < n; p++) { if (!of.has(p)) continue; if (!has || has.has(of.get(p))) { list.push([]); has = new Set(); } list[list.length - 1].push(p); has.add(of.get(p)); }
+  }
+  list.forEach(l => l.sort((a, b) => a - b)); list.sort((a, b) => a[0] - b[0]);
+  // các tủ nằm nối tiếp nhau trong file: trang riêng của tủ nào đi theo tủ đó, trang ở đầu và cuối file là trang dùng chung
+  if (list.every((l, i) => !i || l[0] > list[i - 1][list[i - 1].length - 1])) {
+    const first = list.map(l => l[0]), span = Math.max(...first.slice(1).map((f, i) => f - first[i])), mine = new Set(list.flat());
+    for (let p = first[0]; p < n; p++) { if (mine.has(p)) continue; let i = first.length - 1; while (first[i] > p) i--; if (i < first.length - 1 || p < first[i] + span) list[i].push(p); }
+    list.forEach(l => l.sort((a, b) => a - b));
+  }
+  set(list);
+}
+
 /** Liên kết giữa các trang: theo tham chiếu trang trên bản vẽ, sau đó theo nhãn dây giống nhau. */
 function linkPages(M) {
   const refs = [];
   M.pages.forEach((an, p) => { if (an) for (const x of an.xrefs) { const n = M.firstNode[p] + x.n, nd = M.nodes[n]; refs.push({ ...x, p, n, net: nd.net, x: nd.x, y: nd.y, grid: gridOf(an.grid, nd.x, nd.y), text: an.texts[x.t].s, labels: M.nets[nd.net].labels }); } });
   M.refs = refs;
-  // Số tờ ghi trên bản vẽ có thể lệch so với thứ tự trang trong file: tìm độ lệch được nhiều cặp xác nhận nhất
+  const byLabel = new Map(); // nhãn dây -> các mạch mang nhãn đó
+  M.nets.forEach((n, i) => n.labels.forEach(s => { const k = wireKey(s); if (!byLabel.has(k)) byLabel.set(k, new Set()); byLabel.get(k).add(i); }));
+  M.byLabel = byLabel;
+  const pageOfNet = i => M.nodes[M.netNode[i]].p;
+  M.netNode = []; M.nodes.forEach((n, i) => { if (M.netNode[n.net] === undefined) M.netNode[n.net] = i; });
+  // Số tờ ghi trên bản vẽ có thể lệch so với thứ tự trang trong file: tìm độ lệch d (trang trong file = số tờ + d)
+  // được nhiều cặp tham chiếu qua lại xác nhận nhất. Mỗi tủ có thể đánh số tờ lại từ 1 nên xét riêng từng cụm trang.
   const byPage = new Map();
   for (const r of refs) { if (!byPage.has(r.p)) byPage.set(r.p, []); byPage.get(r.p).push(r); }
-  const vote = new Map();
-  for (const r of refs) for (const [q, list] of byPage) {
-    if (q === r.p) continue;
-    const d = q + 1 - r.page; // trang trong file = số tờ + d
-    if (list.some(z => z.page + d === r.p + 1)) vote.set(d, (vote.get(d) || 0) + 1);
+  const votes = (from, among) => {
+    const v = new Map();
+    for (const r of refs) if (from(r.p)) {
+      const add = (q, c) => { const d = q + 1 - r.page; v.set(d, (v.get(d) || 0) + c); };
+      for (const [q, list] of byPage) if (q !== r.p && among(q) && list.some(z => z.page + q + 1 - r.page === r.p + 1)) add(q, 1); // trang kia ghi tham chiếu ngược lại đúng về trang này
+      const at = new Set(); for (const s of [...r.labels, r.name || '']) if (s && !sourceOf(s)) for (const i of byLabel.get(wireKey(s)) || []) if (pageOfNet(i) !== r.p && among(pageOfNet(i))) at.add(pageOfNet(i));
+      for (const q of at) add(q, 0.5 / at.size); // trang kia có đúng số dây đó
+    }
+    return v;
+  };
+  const top = (v, d0) => { let b = d0; for (const [d, c] of v) { const m = v.get(b) || 0; if (c > m || (c === m && b !== d0 && Math.abs(d) < Math.abs(b))) b = d; } return b; };
+  const yes = () => true, all = votes(yes, yes), d0 = top(all, 0), sure = [...all].every(([d, c]) => d === d0 || 1.6 * c <= all.get(d0)), ofGroup = new Map();
+  for (const [p, list] of byPage) {
+    const g = M.group[p]; let d = d0;
+    if (M.groups.length && g >= 0) { if (!ofGroup.has(g)) { const mine = q => M.group[q] === g; ofGroup.set(g, top(votes(mine, mine), d0)); } d = ofGroup.get(g); }
+    else if (!sure) d = top(votes(q => q === p, yes), d0);
+    for (const r of list) r.goal = r.page + d - 1; // trang trong file mà tham chiếu trỏ tới
   }
-  let shift = M.edits.pageShift ?? 0, bv = 0;
-  if (M.edits.pageShift == null) for (const [d, v] of vote) if (v > bv || (v === bv && Math.abs(d) < Math.abs(shift))) { bv = v; shift = d; }
-  M.pageShift = shift;
   const cand = [];
   const rowOf = g => (g.match(/^[A-Z]/) || [''])[0], colOf = g => +(g.match(/\d+$/) || [NaN])[0];
   refs.forEach((r, i) => refs.forEach((q, j) => {
-    if (j <= i || r.page + shift !== q.p + 1 || q.page + shift !== r.p + 1 || r.net === q.net) return;
-    const common = r.labels.filter(s => q.labels.some(z => wireKey(z) === wireKey(s))).length;
+    if (j <= i || r.goal !== q.p || q.goal !== r.p || r.net === q.net) return;
+    const alike = r.labels.filter(s => q.labels.some(z => wireKey(z) === wireKey(s))).length;
     const named = r.name && q.name && key(r.name) === key(q.name) ? 3 : 0;
     // tọa độ ô ghi trong tham chiếu phải trỏ đúng về phía bên kia (chấp nhận lệch 1 ô)
     const fit = (a, b) => { let s = 0; const g = b.grid; if (a.row && rowOf(g)) s += rowOf(g) === a.row ? 1 : Math.abs(rowOf(g).charCodeAt(0) - a.row.charCodeAt(0)) === 1 ? 0.3 : -0.7; if (a.col != null && !isNaN(colOf(g))) s += Math.abs(colOf(g) - a.col) <= 1 ? 1 : -0.5; return s; };
-    const s = 2.5 * Math.min(1, common) + named + fit(r, q) + fit(q, r) - Math.abs(r.y - q.y) / (M.pages[r.p].h) * 0.8 + 0.2;
+    const s = 2.5 * Math.min(1, alike) + named + fit(r, q) + fit(q, r) - Math.abs(r.y - q.y) / (M.pages[r.p].h) * 0.8 + 0.2;
     if (r.p === q.p && s < 1.2) return; // hai đầu dây trên cùng một trang: phải khớp cả ô tọa độ
     cand.push({ i, j, s });
   }));
@@ -218,26 +275,24 @@ function linkPages(M) {
     M.links.push({ a: r.n, b: q.n, type: 'xref', cost: PASS_COST.xref + (c.s < 0.5 ? 2 : 0), sure: c.s >= 0.5, label: r.text, la: r.text, lb: q.text });
   }
   // tham chiếu một chiều: trang kia không ghi ngược lại, tìm nhãn giống nhau
-  const byLabel = new Map();
-  M.nets.forEach((n, i) => n.labels.forEach(s => { const k = wireKey(s); if (!byLabel.has(k)) byLabel.set(k, new Set()); byLabel.get(k).add(i); }));
-  M.byLabel = byLabel;
-  const pageOfNet = i => M.nodes[M.netNode[i]].p;
-  M.netNode = []; M.nodes.forEach((n, i) => { if (M.netNode[n.net] === undefined) M.netNode[n.net] = i; });
   refs.forEach(r => {
     if (r.to) return;
     for (const s of [...r.labels, ...(r.name ? [r.name] : [])]) {
-      const hit = [...(byLabel.get(wireKey(s)) || [])].filter(i => i !== r.net && pageOfNet(i) === r.page + shift - 1);
+      const hit = [...(byLabel.get(wireKey(s)) || [])].filter(i => i !== r.net && pageOfNet(i) === r.goal);
       if (hit.length === 1) { const b = labelNode(M, hit[0], s); M.links.push({ a: r.n, b, type: 'xref', cost: PASS_COST.xref + 0.5, sure: true, label: r.text, la: r.text }); r.to = { p: pageOfNet(hit[0]), n: b }; break; }
     }
   });
   // cùng số dây ở chỗ khác. Số có 1-2 chữ số, tên chỉ một chữ cái (pha A, B, C) quá phổ biến nên không tự nối.
   for (const [w, set] of byLabel) {
     const k = w.split('|')[0];
-    if (set.size < 2 || set.size > 40 || /^(?:\d{1,2}|[A-Z])$/.test(k) || /^(?:PE|GND|\+|-|\u2212)$/.test(k)) continue;
-    const own = i => M.nets[i].labels.find(s => wireKey(s) === w), a = [...set], src = sourceOf(own(a[0]));
+    if (set.size < 2 || /^(?:\d{1,2}|[A-Z])$/.test(k) || /^(?:PE|GND|\+|-|\u2212)$/.test(k)) continue;
+    const own = i => M.nets[i].labels.find(s => wireKey(s) === w), src = sourceOf(own([...set][0]));
     if (src && src.pol === 'E') continue;
-    const n = a.map(i => labelNode(M, i, own(i)));
-    for (let i = 1; i < a.length; i++) M.links.push({ a: n[i - 1], b: n[i], type: 'samelabel', cost: PASS_COST.samelabel + (src ? 1 : 0), label: own(a[i]) });
+    const cost = PASS_COST.samelabel + (src ? 1 : 0), by = new Map();
+    for (const i of set) { const g = M.group[pageOfNet(i)]; if (!by.has(g)) by.set(g, []); by.get(g).push({ s: own(i), n: labelNode(M, i, own(i)) }); }
+    const tie = (a, b, g) => M.links.push({ a: a.n, b: b.n, type: 'samelabel', cost, label: b.s, g });
+    for (const l of by.values()) if (l.length <= 40) for (let i = 1; i < l.length; i++) tie(l[i - 1], l[i]);
+    if (by.has(-1)) for (const [g, l] of by) if (g >= 0) tie(by.get(-1)[0], l[0], g); // g: chỉ dùng khi vị trí cần xem nằm trong cụm g hoặc ở trang dùng chung
   }
 }
 

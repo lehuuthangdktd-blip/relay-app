@@ -94,3 +94,22 @@ for (const [name, make] of [['R12, tờ vẽ là khối chèn tỷ lệ 2, chấ
   if (make === dxfLayouts) assert.deepEqual(sheets.map(r => r.label), ['Tờ 1', 'Tờ 2', 'Tờ 3']);
   const M = model(sheets); assert.deepEqual(run(M, 'YT1').feed.map(line).sort(), [...CAT].sort()); assert.deepEqual(run(M, 'YC').feed.map(line).sort(), [...DONG].sort());
 });
+
+test('nhiều tủ vẽ cùng sơ đồ, cùng số dây: chỉ nối trong cụm trang của tủ đó', () => {
+  const one = fromSample(), n = one.length, at = f => new Set(f.flatMap(b => b.steps.map(s => s.p))), M = model([...one, ...one, ...one]);
+  assert.deepEqual(M.groups, [[0, 1, 2], [3, 4, 5], [6, 7, 8]]);
+  for (const tu of [0, 1, 2]) for (const [q, want] of [['YT1', CAT], ['YC', DONG]]) {
+    const hit = search(M, q).find(o => o.exact && o.p === tu * n), r = run(M, hit);
+    assert.deepEqual(r.feed.map(line).map(s => s.replace(/sang trang (\d+)/g, (z, p) => `sang trang ${p - tu * n}`)).sort(), [...want].sort(), `${q} tủ ${tu + 1}`);
+    for (const p of at([...r.feed, ...r.back])) assert.equal(Math.floor(p / n), tu);
+  }
+  // tờ 1 không ghi tham chiếu, mỗi tủ đánh số tờ lại từ 1: tham chiếu ở tờ 2 phải trỏ về tờ 1 của chính tủ đó
+  const cut = structuredClone(one); cut[0].texts = cut[0].texts.filter(t => !/\/\d\.\d/.test(t.s)); const W = model([...cut, ...cut, ...cut]);
+  for (const r of W.refs) assert.equal(Math.floor(r.goal / n), Math.floor(r.p / n), r.text);
+  for (const tu of [0, 1, 2]) for (const p of at(run(W, search(W, 'YT1').find(o => o.exact && o.p === tu * n)).feed)) assert.equal(Math.floor(p / n), tu);
+  // xếp theo loại tờ thay vì theo tủ vẫn chia đúng
+  assert.deepEqual(model([one[0], one[0], one[1], one[1]]).groups, [[0, 2], [1, 3]]);
+  // người dùng khai báo lại cụm
+  const X = model([...one, ...one], { groups: [[0, 1, 2, 3, 4, 5]] }); assert.equal(X.groups.length, 0); assert.ok(X.links.some(l => l.type === 'samelabel' && X.nodes[l.a].p < 3 && X.nodes[l.b].p > 2));
+  assert.equal(model(one).groups.length, 0);
+});

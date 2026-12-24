@@ -44,10 +44,32 @@ const T = {
     await load(p, 'ban-ve-mau.pdf', 'ban-ve-mau.dxf'); assert.equal(await p.evaluate(() => nhiThu.S.doc.pages.length), 6);
     return p;
   },
+  async 'nhiều tủ dùng trùng số dây: chia cụm trang, khai báo lại, tự nhận ra'() {
+    const p = await open(); await load(p, 'ban-ve-mau.pdf', 'ban-ve-mau.dxf'); await find(p, 'YT1');
+    const pages = () => p.evaluate(() => [...new Set(nhiThu.S.res.feed.flatMap(f => f.steps.map(s => s.p)))].sort()), n = async () => (await feeds(p)).length, press = async s => { await p.getByRole('button', { name: s }).click(); await p.waitForTimeout(120); };
+    assert.equal(await n(), 3); assert.deepEqual(await pages(), [0, 1]); assert.match(await p.locator('#body').innerText(), /2 cụm trang.*cụm trang 1-3/s);
+    await p.getByRole('button', { name: /trang 4/ }).first().click(); assert.equal(await n(), 3); assert.deepEqual(await pages(), [3, 4]);
+    await press('Xem hoặc đổi cụm trang'); assert.equal(await p.locator('#gr').inputValue(), '1-3\n4-6');
+    await p.fill('#gr', 'abc'); await press('Áp dụng'); assert.match(await p.locator('#toast').innerText(), /chưa đúng/); assert.equal(await p.evaluate(() => nhiThu.S.M.groups.length), 2);
+    await press('Xem hoặc đổi cụm trang'); await p.fill('#gr', ''); await press('Áp dụng'); assert.equal(await p.evaluate(() => nhiThu.S.M.groups.length), 0); assert.ok((await pages()).length > 2);
+    await p.click('#more'); await press('Cụm trang theo tủ'); await p.fill('#gr', '1 - 3\n4, 5, 6'); await press('Áp dụng'); assert.deepEqual(await p.evaluate(() => nhiThu.S.edits.groups), [[0, 1, 2], [3, 4, 5]]); assert.equal(await n(), 3);
+    await press('Xem hoặc đổi cụm trang'); await press('Tự nhận ra'); assert.equal(await p.evaluate(() => nhiThu.S.edits.groups), undefined); assert.equal(await p.evaluate(() => nhiThu.S.M.groups.length), 2);
+    return p;
+  },
   async 'ảnh scan nghiêng và nhiễu'() {
     const p = await open(); await load(p, 'ban-ve-mau-scan-to-1.jpg');
     await find(p, 'YT1'); assert.equal((await feeds(p)).length, 2); await find(p, 'YC'); assert.deepEqual((await feeds(p)).map(s => s.split(' > ').length), [11, 11]);
     assert.match(await p.locator('#body').innerText(), /đọc từ ảnh/);
+    return p;
+  },
+  async 'cả bộ 3 tờ dạng ảnh: đủ nhánh, kể cả nhánh đi qua tờ khác'() {
+    const p = await open(); await p.evaluate(async () => {
+      const D = nhiThu.S.doc, out = [];
+      for (const [i, g] of D.pages.entries()) { const an = nhiThu.S.M.pages[i], s = 3300 / an.w, c = document.createElement('canvas'); c.width = Math.round(an.w * s); c.height = Math.round(an.h * s); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); await g.paint(x, { s, x: 0, y: 0 }, new AbortController().signal); out.push({ name: `anh-${i + 1}.png`, bytes: new Uint8Array(await (await new Promise(k => c.toBlob(k))).arrayBuffer()) }); }
+      nhiThu.S.doc.cu = true; nhiThu.openList(out);
+    });
+    await p.waitForFunction(() => nhiThu.S.doc && !nhiThu.S.doc.cu && !nhiThu.S.busy, null, { timeout: 60000 });
+    await find(p, 'YT1'); const f = await feeds(p); assert.equal(f.length, 3); assert.ok(f.some(s => /tr2 > X2:1 > B[O0]1 > X2:2 > tr1/.test(s)), f.join('\n')); await find(p, 'YC'); assert.equal((await feeds(p)).length, 2);
     return p;
   },
   async 'sửa tay: cắt, nối, đặt tên, đặt nguồn, hoàn tác, xuất và nhập'() {

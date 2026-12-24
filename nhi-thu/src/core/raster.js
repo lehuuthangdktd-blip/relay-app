@@ -150,12 +150,13 @@ export function vectorize(b0, w, h, { boxes = [], unit = 0 } = {}) {
   const sumBox = (x0, y0, x1, y1) => I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0];
   const core = new Uint8Array(w * h);
   for (let y = 0; y + k <= h; y++) for (let x = 0; x + k <= w; x++) if (b[y * w + x] && b[(y + k - 1) * w + x + k - 1] && sumBox(x, y, x + k, y + k) >= k * k - (k > 5 ? 1 : 0)) core[y * w + x] = 1;
-  const blobs = [];
+  const blobs = [], solid = []; // solid: ô bao của các mảng đặc
   for (const c of components(core, w, h, 1, true).comps) {
     if (!c) continue;
     const x0 = c.x0, y0 = c.y0, x1 = c.x1 + k, y1 = c.y1 + k, bw = x1 - x0, bh = y1 - y0, S = Math.max(bw, bh);
     if (S > 3.2 * u) continue;
     const fill = sumBox(x0, y0, x1, y1) / (bw * bh);
+    if (fill > 0.35) solid.push([x0, y0, x1, y1]);
     if (S <= 1.25 * u && Math.min(bw, bh) >= 0.62 * S && fill > 0.68) blobs.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: (bw + bh) / 4 });
     else if (S >= 0.6 * u && S <= 3.2 * u && fill > 0.35 && fill < 0.95) paths.push({ pts: arrowPts(b, w, x0, y0, x1, y1), closed: true, curve: false, stroke: false, fill: true, lw: 0, dash: false });
   }
@@ -182,9 +183,12 @@ export function vectorize(b0, w, h, { boxes = [], unit = 0 } = {}) {
 
   // ---- 3. Đường ngang, dọc ----
   const Lmin = Math.max(0.62 * u, 5 * sw), real = l => l.thick >= 0.5 * sw || l.b - l.a > 4 * u;
-  const H = runsToLines(work, w, h, false, Lmin, sw, maxT).filter(real), V = runsToLines(work, w, h, true, Lmin, sw, maxT).filter(real);
+  let H = runsToLines(work, w, h, false, Lmin, sw, maxT).filter(real), V = runsToLines(work, w, h, true, Lmin, sw, maxT).filter(real);
   const left = work.slice();
   erase(left, H, false, 1); erase(left, V, true, 1);
+  // cạnh đáy của mũi tên đặc, đường kính của chấm nối cũng cho ra một vạch ngắn: không phải dây
+  const inSolid = (x0, y0, x1, y1, m = sw + 1) => solid.some(b => x0 >= b[0] - m && x1 <= b[2] + m && y0 >= b[1] - m && y1 <= b[3] + m);
+  H = H.filter(l => !inSolid(l.a, l.c, l.b, l.c)); V = V.filter(l => !inSolid(l.c, l.a, l.c, l.b));
   const hs = H.map(l => ({ a: l.a, b: l.b + 1, c: l.c + 0.5, t: l.thick })), vs = V.map(l => ({ a: l.a, b: l.b + 1, c: l.c + 0.5, t: l.thick }));
 
   // ---- 4. Nét ngắn và nét xiên còn lại: lưỡi tiếp điểm, vạch tiếp điểm thường đóng, gạch chéo ----
@@ -192,7 +196,7 @@ export function vectorize(b0, w, h, { boxes = [], unit = 0 } = {}) {
   for (const c of components(left, w, h, 1, true).comps) {
     if (!c || c.n < 0.35 * u * sw * 0.8) continue;
     const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1, D = Math.hypot(bw, bh);
-    if (D < 0.5 * u || D > 12 * u) continue;
+    if (D < 0.5 * u || D > 12 * u || inSolid(c.x0, c.y0, c.x1, c.y1, 1.5 * k)) continue; // phần mũi nhọn còn sót của mũi tên
     const one = fitStroke(left, w, c, sw);
     for (const s of one ? [one] : splitStrokes(left, w, c, sw, u)) {
       const dx = Math.abs(s[2] - s[0]), dy = Math.abs(s[3] - s[1]);
