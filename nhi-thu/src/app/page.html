@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Dò mạch nhị thứ</title>
+<meta name="claude:search" content="Công cụ xem bản vẽ mạch điện nhị thứ. Mở file PDF, DXF hoặc ảnh bản vẽ, nhập tên thiết bị, cực hàng kẹp hay số dây, trang tô sáng và liệt kê từng đoạn mạch từ nguồn đến vị trí đó, qua nhiều trang. Bố cục gồm ô tìm, danh sách từng đoạn dạng tuyến tàu điện màu đỏ và bản vẽ phóng to thu nhỏ được. Tên khác: control circuit tracer, schematic wire tracer, dò mạch điều khiển bảo vệ.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<!--CSP-->
+<style>
+/*CSS*/
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <svg id="mark" viewBox="0 0 44 30" aria-hidden="true"><path d="M5 6h12l14 18h8" fill="none" stroke="var(--feed)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5" cy="6" r="4.5" fill="var(--feed)"/><circle cx="37" cy="24" r="4.6" fill="var(--bg)" stroke="var(--ink)" stroke-width="3"/></svg>
+    <h1>Dò mạch nhị thứ</h1>
+    <button id="open" type="button" class="main">Mở bản vẽ</button>
+    <button id="more" type="button" class="icon" aria-haspopup="true" aria-expanded="false" aria-controls="menu" aria-label="Mục khác"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+    <div id="menu" hidden></div>
+  </header>
+  <form id="find" role="search" autocomplete="off">
+    <label for="q">Vị trí cần xem</label>
+    <div class="row">
+      <input id="q" type="text" inputmode="text" enterkeyhint="search" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Ví dụ YT1, X1:7, dây 133" role="combobox" aria-expanded="false" aria-controls="sug" aria-autocomplete="list">
+      <button id="clear" type="button" class="icon" aria-label="Xóa chữ đã nhập" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+      <button id="go" type="submit">Dò mạch</button>
+    </div>
+    <ul id="sug" role="listbox" aria-label="Gợi ý vị trí" hidden></ul>
+  </form>
+  <section id="panel" aria-label="Đường mạch">
+    <button id="grip" type="button" aria-expanded="false" aria-controls="body"><span></span></button>
+    <div id="walk" hidden><button id="prev" type="button" aria-label="Đoạn trước"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="now" type="button"></button><button id="next" type="button" aria-label="Đoạn tiếp theo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+    <div id="body"></div>
+  </section>
+  <main id="stage" aria-label="Bản vẽ">
+    <canvas id="base" aria-hidden="true"></canvas>
+    <canvas id="over" tabindex="0" role="img" aria-label="Bản vẽ. Kéo để di chuyển, chụm hoặc lăn chuột để phóng, chạm vào dây hoặc thiết bị để dò mạch."></canvas>
+    <div id="bar">
+      <div id="pager"><button id="pp" type="button" aria-label="Trang trước"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="pn" type="button" aria-label="Chọn trang"></button><button id="px" type="button" aria-label="Trang sau"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+      <div id="zoom"><button id="zo" type="button" aria-label="Thu nhỏ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button><button id="zf" type="button">Cả trang</button><button id="zi" type="button" aria-label="Phóng to"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button></div>
+    </div>
+    <div id="tools" role="toolbar" aria-label="Sửa nhận dạng" hidden></div>
+    <div id="load" role="status" aria-live="polite" hidden><span></span><i></i></div>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+    <div id="drop" hidden>Thả bản vẽ vào đây</div>
+  </main>
+</div>
+<dialog id="dlg" aria-labelledby="dlgt"></dialog>
+<input id="file" type="file" multiple hidden accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg,.webp,.bmp,.gif,application/pdf,image/*">
+<input id="fixfile" type="file" hidden accept=".json,application/json">
+<!--JS-->
+</body>
+</html>

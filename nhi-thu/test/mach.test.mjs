@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fromSample, fromDxf, fromPdf, model, run, line, find } from './chung.mjs';
+import { search, hitTest } from '../src/core/model.js';
+import { condition, toText } from '../src/core/trace.js';
+
+const CAT = [
+  '+110VDC > X1:1 > 1QF:1-2 > 43LR:5-6 > SB2:13-14 > X1:6 > 52a:13-14 > X1:7 > YT1',
+  '+110VDC > X1:1 > 1QF:1-2 > 43LR:7-8 > K2:13-14 > X1:6 > 52a:13-14 > X1:7 > YT1',
+  '+110VDC > X1:1 > 1QF:1-2 > sang trang 2 > X2:1 > BO1:21-22 > X2:2 > sang trang 1 > X1:6 > 52a:13-14 > X1:7 > YT1',
+];
+const DONG = [
+  '+110VDC > X1:1 > 1QF:1-2 > 43LR:1-2 > SB1:13-14 > X1:3 > 86:21-22 > LS1:13-14 > 52b:21-22 > X1:4 > YC',
+  '+110VDC > X1:1 > 1QF:1-2 > 43LR:3-4 > K1:13-14 > X1:3 > 86:21-22 > LS1:13-14 > 52b:21-22 > X1:4 > YC',
+];
+
+for (const [name, load] of [['bản vẽ mẫu', fromSample], ['PDF', fromPdf], ['DXF', fromDxf]]) {
+  test(`${name}: đủ mọi nhánh từ nguồn đến cuộn cắt và cuộn đóng`, async () => {
+    const M = model(await load());
+    assert.deepEqual(run(M, 'YT1').feed.map(line).sort(), [...CAT].sort());
+    assert.deepEqual(run(M, 'YC').feed.map(line).sort(), [...DONG].sort());
+  });
+  test(`${name}: đường về cực âm`, async () => {
+    const M = model(await load());
+    assert.equal(run(M, 'YT1').back.map(line)[0], '-110VDC > X1:2 > 1QF:3-4 > X1:8 > YT1');
+  });
+}
+
+test('tìm được theo nhiều cách gõ', () => {
+  const M = model(fromSample());
+  for (const [q, label] of [['yt1', 'YT1'], ['x1 7', 'X1:7'], ['X1:7', 'X1:7'], ['x1.7', 'X1:7'], ['X2 4', 'X2:4'], ['43lr', '43LR'], ['52a', '52a'], ['86', '86']]) assert.equal(find(M, q).label, label, q);
+  assert.equal(find(M, '133').kind, 'net'); assert.equal(find(M, 'dây 133').kind, 'net'); assert.equal(find(M, 'trang 2').kind, 'page'); assert.equal(find(M, 'F21').kind, 'zone');
+  assert.equal(search(M, 'KHONGCO99').length, 0);
+  assert.equal(find(M, 'B01').label, 'BO1', 'gõ số 0 thay chữ O'); assert.equal(find(M, 'Kl').tag ?? find(M, 'Kl').label, 'K1');
+  assert.match(find(M, 'cuộn K1').what, /cuộn dây/); assert.match(find(M, 'tiếp điểm K1').what, /tiếp điểm/); assert.equal(find(M, 'cực X1:7').label, 'X1:7'); assert.equal(find(M, 'K1 trang 1').p, 0);
+});
+
+test('rơ le có cả cuộn dây và tiếp điểm: cuộn dây đứng trước', () => {
+  const M = model(fromSample()), r = search(M, 'K1').filter(o => o.exact);
+  assert.ok(r.length >= 2); assert.match(r[0].what, /cuộn dây/); assert.ok(r.slice(1).some(o => /tiếp điểm/.test(o.what)));
+});
+
+test('nêu đúng trạng thái cần có của tiếp điểm', () => {
+  const M = model(fromSample()), steps = run(M, 'YC').feed[0].steps, need = s => condition(steps.find(z => z.s === s))?.need;
+  assert.equal(need('86'), 'phải giữ nguyên'); assert.equal(need('52b'), 'phải giữ nguyên'); assert.equal(need('LS1'), 'phải đóng lại'); assert.equal(need('1QF'), 'phải đang đóng');
+});
+
+test('văn bản gửi Zalo là chữ thuần, có đủ từng đoạn', () => {
+  const M = model(fromSample()), r = run(M, 'YT1'), t = toText(M, r, 0);
+  assert.match(t, /\+110VDC/); assert.match(t, /X1:7/); assert.doesNotMatch(t, /[*_#`<>—]/);
+  assert.equal(r.feed[0].steps.filter(s => s.kind === 'seg').length, 8);
+});
+
+test('chạm vào dây hoặc ký hiệu trên bản vẽ', () => {
+  const M = model(fromSample()), e = M.els.find(x => x.tag === 'YT1'), z = hitTest(M, e.p, (e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2, 2);
+  assert.equal(z.kind, 'el'); assert.equal(z.el, e.id);
+  const w = find(M, '101'), n = hitTest(M, w.p, w.x, w.y, 2); assert.equal(n.kind, 'net');
+  assert.equal(hitTest(M, 0, 405, 20, 1), null);
+});
+
+test('sửa tay: cắt dây, nối dây, đặt tên, đặt nguồn', () => {
+  const raws = fromSample(), M = model(raws), sb = M.els.find(e => e.tag === 'SB2'), n = M.nodes[sb.pins[1].n];
+  const cut = { p: sb.p, x: n.x, y: n.y + 4 };
+  const A = model(raws, { cuts: [cut] }); assert.equal(run(A, 'YT1').feed.length, 2);
+  const B = model(raws, { cuts: [cut], joins: [{ p: sb.p, x1: n.x, y1: n.y + 1, p2: sb.p, x2: n.x, y2: n.y + 8 }] }); assert.equal(run(B, 'YT1').feed.length, 3);
+  const y = M.els.find(e => e.tag === 'YC'), C = model(raws, { tags: [{ p: y.p, x: (y.box[0] + y.box[2]) / 2, y: (y.box[1] + y.box[3]) / 2, s: 'YC9' }] });
+  assert.equal(run(C, 'YC9').feed.length, 2);
+  const w = find(M, '133'), D = model(raws, { sources: [{ p: w.p, x: w.x, y: w.y, pol: '+', s: 'NGUON THU' }] });
+  assert.ok(run(D, 'YT1').feed.some(f => f.source.s === 'NGUON THU'));
+});
+
+test('không có nguồn thì báo rõ và liệt kê đầu dây', () => {
+  const raws = fromSample().slice(0, 1); raws[0].texts = raws[0].texts.filter(t => !/110V|\/\d\.\d/.test(t.s));
+  const r = run(model(raws), 'YT1'); assert.equal(r.feed.length, 0); assert.ok(r.ends.length > 0);
+});
+
+test('thiếu tờ bản vẽ: vẫn dò được tới chỗ chuyển trang', () => {
+  const M = model(fromSample().slice(1)); // chỉ có tờ 2 và 3
+  const r = run(M, 'BO1'); assert.ok(r.feed.length > 0); assert.equal(r.feed[0].source.kind, 'ref');
+});

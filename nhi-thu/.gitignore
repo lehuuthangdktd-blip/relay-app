@@ -1,0 +1,4 @@
+node_modules/
+*.log
+# Không bao giờ đưa bản vẽ thật của nhà máy lên kho mã này (kho công khai)
+/ban-ve/

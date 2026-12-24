@@ -1,0 +1,105 @@
+// Thử ứng dụng đã dựng (index.html) trên Chromium thật: máy tính và điện thoại.
+// Chạy: node test/trinh-duyet.mjs   (cần Playwright)
+import { createRequire } from 'node:module';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const ROOT = join(import.meta.dirname, '..'), MAU = join(ROOT, 'mau'), html = readFileSync(join(ROOT, 'index.html'));
+const srv = createServer((q, r) => { if (q.url === '/') { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); r.end(html); } else { r.writeHead(404); r.end(); } });
+await new Promise(k => srv.listen(0, '127.0.0.1', k));
+const URL0 = `http://127.0.0.1:${srv.address().port}/`, browser = await chromium.launch(), only = process.argv[2];
+let ok = 0; const bad = [];
+
+async function open(opt = {}, url = URL0) {
+  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, ...opt }), p = await c.newPage(), errs = [], net = [];
+  p.setDefaultTimeout(8000);
+  p.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errs.push(m.text().slice(0, 300)); }); p.on('pageerror', e => errs.push(String(e).slice(0, 300)));
+  p.on('request', r => { if (!/^(?:blob|data|file):/.test(r.url()) && r.url() !== url && !r.url().endsWith('/favicon.ico')) net.push(r.url()); });
+  await p.goto(url); await p.waitForFunction(() => globalThis.nhiThu?.S.res && !nhiThu.S.busy);
+  return Object.assign(p, { errs, net, ctx: c });
+}
+const load = async (p, ...files) => { await p.evaluate(() => { nhiThu.S.doc.cu = true; }); await p.setInputFiles('#file', files.map(f => (f.startsWith('/') ? f : join(MAU, f)))); const n = files[0].split('/').pop().replace(/\.\w+$/, ''); await p.waitForFunction(s => nhiThu.S.doc?.name.includes(s) && !nhiThu.S.doc.cu && !nhiThu.S.busy, n, { timeout: 60000 }); };
+const find = async (p, q) => { await p.fill('#q', q); await p.keyboard.press('Enter'); await p.waitForTimeout(150); };
+const feeds = p => p.evaluate(() => (nhiThu.S.res?.feed || []).map(f => f.steps.filter(s => s.kind !== 'seg').map(s => (s.kind === 'jump' ? 'tr' + (s.p + 1) : s.s || s.what)).join(' > ')));
+/** Tọa độ màn hình của một điểm trên bản vẽ. */
+const at = async (p, x, y) => { const b = await p.locator('#over').boundingBox(), t = await p.evaluate(() => ({ ...nhiThu.V.t })); return [b.x + x * t.s + t.x, b.y + y * t.s + t.y]; };
+const still = p => p.waitForTimeout(450);
+
+const T = {
+  async 'bản vẽ mẫu mở sẵn, đi từng đoạn và sang trang'() {
+    const p = await open(); assert.equal((await feeds(p)).length, 3); assert.equal(await p.locator('.run li').count(), 17);
+    await p.getByRole('button', { name: /^Nhánh 3/ }).click(); const n = await p.evaluate(() => nhiThu.S.res.feed[2].steps.filter(s => s.kind === 'seg').length), pages = new Set();
+    for (let i = 0; i < n; i++) { await p.click('#next'); pages.add(await p.evaluate(() => nhiThu.S.page)); assert.match(await p.locator('#now').innerText(), new RegExp(`Đoạn ${i + 1}/${n}`)); }
+    assert.deepEqual([...pages].sort(), [0, 1]); assert.equal(await p.locator('#next').isDisabled(), true);
+    await p.getByRole('button', { name: 'Về cực âm' }).click(); assert.match(await p.locator('.run').innerText(), /-110VDC/);
+    return p;
+  },
+  async 'mở PDF, DXF và nhiều file một lúc'() {
+    const p = await open();
+    for (const f of ['ban-ve-mau.pdf', 'ban-ve-mau.dxf']) { await load(p, f); await find(p, 'YT1'); assert.equal((await feeds(p)).length, 3, f); await find(p, 'YC'); assert.equal((await feeds(p)).length, 2, f); }
+    await load(p, 'ban-ve-mau.pdf', 'ban-ve-mau.dxf'); assert.equal(await p.evaluate(() => nhiThu.S.doc.pages.length), 6);
+    return p;
+  },
+  async 'ảnh scan nghiêng và nhiễu'() {
+    const p = await open(); await load(p, 'ban-ve-mau-scan-to-1.jpg');
+    await find(p, 'YT1'); assert.equal((await feeds(p)).length, 2); await find(p, 'YC'); assert.deepEqual((await feeds(p)).map(s => s.split(' > ').length), [11, 11]);
+    assert.match(await p.locator('#body').innerText(), /đọc từ ảnh/);
+    return p;
+  },
+  async 'sửa tay: cắt, nối, đặt tên, đặt nguồn, hoàn tác, xuất và nhập'() {
+    const p = await open(); await load(p, 'ban-ve-mau.pdf');
+    const tool = s => p.locator('#tools').getByRole('button', { name: s, exact: true }).click(), n = () => p.evaluate(() => { const e = nhiThu.S.edits; return [e.joins.length, e.cuts.length, e.tags.length, e.sources.length]; });
+    const tapEl = async (tag, dy = 0) => { const q = await p.evaluate(([tag, dy]) => { const e = nhiThu.S.M.els.find(e => e.tag === tag || e.full === tag), n = e.pins.map(q => nhiThu.S.M.nodes[q.n]).sort((a, b) => b.y - a.y)[0]; return dy ? [n.x, n.y + dy] : [(e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2]; }, [tag, dy]); await p.mouse.click(...(await at(p, ...q))); await p.waitForTimeout(120); };
+    await p.click('#more'); await p.getByRole('button', { name: 'Sửa nhận dạng' }).click(); await p.click('#zf'); await still(p);
+    await tool('Cắt dây'); await tapEl('SB2', 9); assert.deepEqual(await n(), [0, 1, 0, 0]);
+    await tool('Xong'); await find(p, 'YT1'); assert.equal((await feeds(p)).length, 2);
+    await p.click('#more'); await p.getByRole('button', { name: 'Sửa nhận dạng' }).click(); await p.click('#zf'); await still(p);
+    await tool('Nối dây'); await tapEl('SB2', 3); await tapEl('SB2', 16); assert.deepEqual(await n(), [1, 1, 0, 0]);
+    await tool('Đặt tên'); await tapEl('YC'); await p.fill('#nm', 'YC9'); await p.keyboard.press('Enter'); await p.waitForTimeout(150); assert.deepEqual(await n(), [1, 1, 1, 0]);
+    await tool('Đặt nguồn'); await tapEl('86', 6); await p.fill('#sn', 'THU'); await p.getByRole('button', { name: 'Đặt nguồn' }).last().click(); await p.waitForTimeout(150); assert.deepEqual(await n(), [1, 1, 1, 1]);
+    await tool('Hoàn tác'); assert.deepEqual(await n(), [1, 1, 1, 0]); await tool('Xong');
+    await find(p, 'YT1'); assert.equal((await feeds(p)).length, 3); await find(p, 'YC9'); assert.equal((await feeds(p)).length, 2);
+    await p.click('#more'); const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Xuất phần sửa tay' }).click()]), f = join(mkdtempSync(join(tmpdir(), 'nt-')), 'sua.json'); await d.saveAs(f);
+    // tải lại trang: bản vẽ và phần sửa phải còn nguyên
+    await p.waitForTimeout(400); await p.reload(); await p.waitForFunction(() => globalThis.nhiThu?.S.doc?.name.includes('ban-ve-mau') && !nhiThu.S.busy); assert.deepEqual(await n(), [1, 1, 1, 0]); assert.equal(await p.inputValue('#q'), 'YC9');
+    await p.click('#more'); await p.getByRole('button', { name: 'Xóa mọi bản vẽ đã lưu' }).click(); await p.getByRole('button', { name: 'Xóa', exact: true }).last().click(); await p.waitForTimeout(200);
+    await load(p, 'ban-ve-mau.pdf'); assert.deepEqual(await n(), [0, 0, 0, 0]);
+    await p.setInputFiles('#fixfile', f); await p.waitForTimeout(250); assert.deepEqual(await n(), [1, 1, 1, 0]);
+    writeFileSync(f, '{"a":1}'); await p.setInputFiles('#fixfile', f); await p.waitForTimeout(200); assert.match(await p.locator('#toast').innerText(), /không phải phần sửa tay/); assert.deepEqual(await n(), [1, 1, 1, 0]);
+    return p;
+  },
+  async 'chép các bước và lưu ảnh'() {
+    const p = await open({ permissions: ['clipboard-read', 'clipboard-write'] });
+    await p.getByRole('button', { name: 'Sao chép các bước' }).click(); const t = await p.evaluate(() => navigator.clipboard.readText()); assert.match(t, /X1:7/); assert.match(t, /đối chiếu/); assert.doesNotMatch(t, /[*_#`—]/);
+    const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Lưu ảnh' }).click()]); assert.equal(d.suggestedFilename(), 'mach-yt1.png'); assert.ok(readFileSync(await d.path()).length > 40000);
+    return p;
+  },
+  async 'chạm vào dây trên bản vẽ, gõ sai tên, file hỏng'() {
+    const p = await open(), q = await p.evaluate(() => { const e = nhiThu.S.M.els.find(e => e.tag === 'YC'); return [(e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2]; });
+    await p.click('#zf'); await still(p); await p.mouse.click(...(await at(p, ...q))); await p.waitForTimeout(200); assert.equal(await p.inputValue('#q'), 'YC'); assert.equal((await feeds(p)).length, 2);
+    await find(p, 'YT9'); assert.match(await p.locator('#body').innerText(), /Không thấy "YT9"/); await p.locator('#body').getByRole('button', { name: /^YT1/ }).click(); assert.equal((await feeds(p)).length, 3);
+    const d = mkdtempSync(join(tmpdir(), 'nt-')); for (const [n, b] of [['hong.pdf', '%PDF-1.4 hong'], ['a.dwg', 'AC1032\0\0'], ['rong.dxf', '0\nEOF\n'], ['la.txt', 'abc']]) { writeFileSync(join(d, n), b); await p.setInputFiles('#file', join(d, n)); await p.waitForSelector('dialog[open]'); const s = await p.locator('dialog').innerText(); assert.ok(s.length > 30, n); if (n === 'a.dwg') assert.match(s, /DXF/); await p.keyboard.press('Escape'); }
+    p.errs.length = 0; return p;
+  },
+  async 'điện thoại 360 px'() {
+    const p = await open({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }); await load(p, 'ban-ve-mau.pdf');
+    const wide = () => p.evaluate(() => document.documentElement.scrollWidth); assert.equal(await wide(), 360);
+    await p.tap('#q'); await p.keyboard.type('x1'); await p.locator('#sug li').nth(6).tap(); assert.equal(await p.inputValue('#q'), 'X1:7'); await p.waitForTimeout(200);
+    await p.tap('#now'); assert.equal(await p.locator('#panel').evaluate(e => e.classList.contains('open')), true); assert.equal(await wide(), 360);
+    await p.locator('.run li button').nth(3).tap(); await p.waitForTimeout(200); assert.equal(await p.locator('#panel').evaluate(e => e.classList.contains('open')), false);
+    for (const s of ['#next', '#more', '#open', '#q', '#px']) { const b = await p.locator(s).boundingBox(); assert.ok(Math.min(b.width, b.height) >= 40, `${s} quá nhỏ: ${Math.round(b.width)}x${Math.round(b.height)}`); }
+    return p;
+  },
+  async 'mở thẳng file index.html, không cần máy chủ'() {
+    const p = await open({}, 'file://' + join(ROOT, 'index.html')); await load(p, 'ban-ve-mau.pdf'); await find(p, 'YT1'); assert.equal((await feeds(p)).length, 3);
+    await load(p, 'ban-ve-mau-scan-to-1.jpg'); await find(p, 'YT1'); assert.equal((await feeds(p)).length, 2); return p;
+  },
+};
+
+const jobs = Object.entries(T).filter(([n]) => !only || n.includes(only)), run = async () => { for (let j; (j = jobs.shift());) { const t = Date.now(); try { const p = await j[1](); assert.deepEqual(p.errs, [], 'lỗi trong trang'); assert.deepEqual(p.net, [], 'có gọi mạng'); await p.ctx.close(); ok++; console.log(`đạt    ${j[0]} (${Date.now() - t} ms)`); } catch (e) { bad.push(j[0]); console.log(`HỎNG   ${j[0]}\n       ${String(e.stack || e).split('\n').slice(0, 9).join('\n       ')}`); } } };
+await Promise.all([run(), run()]);
+await browser.close(); srv.close(); console.log(`${ok} đạt, ${bad.length} hỏng`); process.exit(bad.length ? 1 : 0);

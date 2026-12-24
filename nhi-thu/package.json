@@ -1,0 +1,16 @@
+{
+  "name": "do-mach-nhi-thu",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Xem bản vẽ mạch nhị thứ và dò từng đoạn mạch từ nguồn đến vị trí cần tìm, chạy hoàn toàn trong trình duyệt",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/be-vietnam-pro": "5.3.1",
+    "esbuild": "0.28.2",
+    "pdfjs-dist": "5.4.624"
+  }
+}
