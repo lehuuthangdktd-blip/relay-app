@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { warp } from '../src/core/flat.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const ROOT = join(import.meta.dirname, '..'), MAU = join(ROOT, 'mau'), html = readFileSync(join(ROOT, 'index.html'));
@@ -72,6 +73,33 @@ const T = {
     await find(p, 'YT1'); const f = await feeds(p); assert.equal(f.length, 3); assert.ok(f.some(s => /tr2 > X2:1 > B[O0]1 > X2:2 > tr1/.test(s)), f.join('\n')); await find(p, 'YC'); assert.equal((await feeds(p)).length, 2);
     return p;
   },
+  async 'ảnh chụp điện thoại: méo và nằm ngang hông, tự nắn, tự xoay, mở lại vẫn nhớ'() {
+    const p = await open(); await p.evaluate(`globalThis.warpT = ${warp}`);
+    await p.evaluate(async () => {
+      const g = nhiThu.S.doc.pages[0], w = 3300, h = Math.round(w * g.h / g.w), new2d = (W, H) => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c.getContext('2d', { alpha: false, willReadFrequently: true }); };
+      const a = new2d(w, h); a.fillStyle = '#fff'; a.fillRect(0, 0, w, h); await g.paint(a, { s: w / g.w, x: 0, y: 0 }, new AbortController().signal); a.setTransform(1, 0, 0, 1, 0, 0);
+      const x = w / 2, y = h / 2, P = 3e-5, Q = -2e-5, c = 1.13, s = 0.03, k = 1 - P * x - Q * y, d = warpT(a.getImageData(0, 0, w, h).data, w, h, [x * P + c, x * Q - s, x * k - c * x + s * y, y * P + s, y * Q + c, y * k - s * x - c * y, P, Q, k], 4);
+      a.putImageData(new ImageData(d, w, h), 0, 0); const f = a.createLinearGradient(0, 0, w, h); f.addColorStop(0, '#fff'); f.addColorStop(1, '#b9b4aa'); a.globalCompositeOperation = 'multiply'; a.fillStyle = f; a.fillRect(0, 0, w, h);
+      const b = new2d(h, w); b.translate(h, 0); b.rotate(Math.PI / 2); b.drawImage(a.canvas, 0, 0); // chụp dọc máy, bản vẽ nằm ngang hông
+      const bytes = new Uint8Array(await (await new Promise(r => b.canvas.toBlob(r, 'image/jpeg', 0.85))).arrayBuffer()); nhiThu.S.doc.cu = true; nhiThu.openList([{ name: 'anh-chup.jpg', bytes }]);
+    });
+    const state = () => p.evaluate(() => { const g = nhiThu.S.doc.pages[0]; return [g.turn, !!g.flat, g.w > g.h, g.w0 > g.h0]; }), check = async () => { await find(p, 'YT1'); assert.equal((await feeds(p)).length, 2); await find(p, 'YC'); assert.deepEqual((await feeds(p)).map(s => s.split(' > ').length), [11, 11]); };
+    await p.waitForFunction(() => nhiThu.S.doc && !nhiThu.S.doc.cu && !nhiThu.S.busy, null, { timeout: 60000 }); assert.deepEqual(await state(), [3, true, true, false]); await check();
+    await p.waitForTimeout(400); await p.reload(); await p.waitForFunction(() => globalThis.nhiThu?.S.doc?.name === 'anh-chup.jpg' && !nhiThu.S.busy, null, { timeout: 60000 }); assert.deepEqual(await state(), [3, true, true, false]); await check();
+    return p;
+  },
+  async 'xoay trang bằng tay, chỗ đã sửa tay được giữ, xuất và nhập kèm chiều xoay'() {
+    const p = await open(); await load(p, 'ban-ve-mau.pdf'); const e = await p.evaluate(() => { const e = nhiThu.S.M.els.find(e => e.tag === 'YC'); nhiThu.S.edits.tags.push({ p: e.p, x: (e.box[0] + e.box[2]) / 2, y: (e.box[1] + e.box[3]) / 2, s: 'YC9' }); return nhiThu.S.doc.pages.map(g => [g.w, g.h]); });
+    const press = async s => { await p.getByRole('button', { name: s, exact: true }).click(); }, turn = async (s, w) => { await p.click('#more'); await press('Xoay trang này'); await press(s); await p.waitForFunction(w => !nhiThu.S.busy && nhiThu.S.doc.pages[0].turn === w, w); };
+    for (const [s, w] of [['Xoay phải 90 độ', 1], ['Xoay 180 độ', 3]]) {
+      await turn(s, w); assert.deepEqual(await p.evaluate(() => [nhiThu.S.doc.pages[0].w, nhiThu.S.doc.pages[0].h]), [e[0][1], e[0][0]]);
+      await find(p, 'YC9'); assert.equal((await feeds(p)).length, 2, s); await find(p, 'YT1'); assert.equal((await feeds(p)).length, 3, s);
+    }
+    await p.click('#more'); const [d] = await Promise.all([p.waitForEvent('download'), press('Xuất phần sửa tay')]), f = join(mkdtempSync(join(tmpdir(), 'nt-')), 'sua.json'); await d.saveAs(f);
+    await turn('Xoay phải 90 độ', 0); await find(p, 'YC9'); assert.equal((await feeds(p)).length, 2);
+    await p.setInputFiles('#fixfile', f); await p.waitForFunction(() => !nhiThu.S.busy && nhiThu.S.doc.pages[0].turn === 3); await find(p, 'YC9'); assert.equal((await feeds(p)).length, 2);
+    return p;
+  },
   async 'sửa tay: cắt, nối, đặt tên, đặt nguồn, hoàn tác, xuất và nhập'() {
     const p = await open(); await load(p, 'ban-ve-mau.pdf');
     const tool = s => p.locator('#tools').getByRole('button', { name: s, exact: true }).click(), n = () => p.evaluate(() => { const e = nhiThu.S.edits; return [e.joins.length, e.cuts.length, e.tags.length, e.sources.length]; });
@@ -96,7 +124,7 @@ const T = {
   },
   async 'chép các bước và lưu ảnh'() {
     const p = await open({ permissions: ['clipboard-read', 'clipboard-write'] });
-    await p.getByRole('button', { name: 'Sao chép các bước' }).click(); const t = await p.evaluate(() => navigator.clipboard.readText()); assert.match(t, /X1:7/); assert.match(t, /đối chiếu/); assert.doesNotMatch(t, /[*_#`—]/);
+    await p.getByRole('button', { name: 'Sao chép các bước' }).click(); const t = await p.evaluate(() => navigator.clipboard.readText()); assert.match(t, /X1:7/); assert.match(t, /đối chiếu/); assert.doesNotMatch(t, /[*_#`\u2014]/);
     const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Lưu ảnh' }).click()]); assert.equal(d.suggestedFilename(), 'mach-yt1.png'); assert.ok(readFileSync(await d.path()).length > 40000);
     return p;
   },

@@ -49,7 +49,7 @@ test('nêu đúng trạng thái cần có của tiếp điểm', () => {
 
 test('văn bản gửi Zalo là chữ thuần, có đủ từng đoạn', () => {
   const M = model(fromSample()), r = run(M, 'YT1'), t = toText(M, r, 0);
-  assert.match(t, /\+110VDC/); assert.match(t, /X1:7/); assert.doesNotMatch(t, /[*_#`<>—]/);
+  assert.match(t, /\+110VDC/); assert.match(t, /X1:7/); assert.doesNotMatch(t, /[*_#`<>\u2014]/);
   assert.equal(r.feed[0].steps.filter(s => s.kind === 'seg').length, 8);
 });
 

@@ -151,3 +151,5 @@ dialog .acts{justify-content:flex-end}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 #dlgt:focus{outline:none}
+.lic{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.45;max-height:60vh;overflow:auto}
+dialog .chips { margin-top: 14px; }

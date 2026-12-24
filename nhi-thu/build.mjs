@@ -27,9 +27,14 @@ const RANGE = { latin: 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA
 const faces = [400, 600, 700].flatMap(w => ['latin', 'vietnamese'].map(s => `@font-face{font-family:"Be Vietnam Pro";font-weight:${w === 400 ? '400 500' : w};font-display:swap;src:url(data:font/woff2;base64,${b64(join(font, `files/be-vietnam-pro-${s}-${w}-normal.woff2`))}) format("woff2");unicode-range:${RANGE[s]}}`)).join('\n');
 const css = faces + '\n' + readFileSync(join(here, 'src/app/style.css'), 'utf8');
 
+// Giấy phép của các thư viện được đóng gói: ghi ra file riêng và nhúng vào trang, xem trong mục Hướng dẫn
+const LIC = [['pdf.js (Mozilla), đọc file PDF', join(pdf, 'LICENSE')], ['Bộ giải nén JBIG2 (PDFium), dùng trong pdf.js', join(pdf, 'wasm/LICENSE_JBIG2')], ['Phần nối JBIG2 với pdf.js (Mozilla)', join(pdf, 'wasm/LICENSE_PDFJS_JBIG2')], ['OpenJPEG, dùng trong pdf.js', join(pdf, 'wasm/LICENSE_OPENJPEG')], ['Phần nối OpenJPEG với pdf.js (Mozilla)', join(pdf, 'wasm/LICENSE_PDFJS_OPENJPEG')], ['Bảng mã chữ CJK (Adobe)', join(pdf, 'cmaps/LICENSE')], ['Phông chữ Be Vietnam Pro', join(font, 'LICENSE')]];
+const licenses = 'Ứng dụng Dò mạch nhị thứ có kèm các thành phần sau, giữ nguyên giấy phép gốc.\n\n' + LIC.map(([n, f]) => `${'='.repeat(34)}\n${n}\n${'='.repeat(34)}\n${readFileSync(f, 'utf8').replace(/\r/g, '').trim()}\n`).join('\n');
+const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 const page = csp => {
   let t = readFileSync(join(here, 'src/app/page.html'), 'utf8');
-  t = t.replace('/*CSS*/', () => css).replace('<!--JS-->', () => `<script>${js}</script>`);
+  t = t.replace('/*CSS*/', () => css).replace('<!--LIC-->', () => `<template id="lic">${esc(licenses)}</template>`).replace('<!--JS-->', () => `<script>${js}</script>`);
   const sha = createHash('sha256').update(js).digest('base64');
   // Chỉ chạy đúng đoạn mã đã đóng gói; không cho trang gửi dữ liệu tới bất kỳ máy chủ nào khác.
   const rule = `default-src 'none'; script-src 'sha256-${sha}' 'self' blob: 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src data:; connect-src 'self' blob: data:; form-action 'none'; base-uri 'none'`;
@@ -38,4 +43,5 @@ const page = csp => {
 const i = process.argv.indexOf('--khung');
 const file = i > 0 ? process.argv[i + 1] : join(here, 'index.html'), html = page(i < 0);
 writeFileSync(file, html);
+if (i < 0) writeFileSync(join(here, 'GIAY-PHEP-THU-VIEN.txt'), licenses);
 console.log(file, (html.length / 1e6).toFixed(2), 'MB');

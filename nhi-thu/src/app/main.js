@@ -5,6 +5,7 @@ import { nameEverything, gridOf } from '../core/naming.js';
 import { buildModel, search, hitTest, nearestNode, describe, isLoad, contactState } from '../core/model.js';
 import { trace, toText, condition, pinText, jumpText } from '../core/trace.js';
 import { key, polName } from '../core/labels.js';
+import { turnRaw, turnPoint, uprightTurn } from '../core/flat.js';
 import { openFiles, openSample, FileError } from './loader.js';
 import { wantsScan, readScan, lanes, stopScan } from './scan.js';
 import { Viewer } from './viewer.js';
@@ -30,21 +31,28 @@ const V = new Viewer($('stage'), {
 
 // ---------------------------------------------------------------- mở bản vẽ
 
+/** Đọc và nhận dạng một trang, theo chiều người dùng đã xoay hoặc theo chiều đọc của chữ. */
+async function readPage(doc, i, say) {
+  const page = doc.pages[i], fix = S.edits.turn?.[i]; let raw = await page.read();
+  if (S.doc !== doc) return;
+  if (wantsScan(raw, page)) raw = await readScan(page, raw, { saved: S.rec?.ocr?.[i], keep: v => { if (S.doc === doc && S.rec) (S.rec.ocr ||= {})[i] = v; }, say, turn: fix });
+  else { page.turn = fix ?? uprightTurn(raw); raw = turnRaw(raw, page.turn); }
+  if (S.doc !== doc) return;
+  if (page.rot || page.turn || page.flat) V.drop(page);
+  S.ans[i] = nameEverything(analyze(normalize(raw)));
+}
+
 async function begin(doc, rec, q) {
   S.doc?.close(); stopTool(); stopScan();
   Object.assign(S, { doc, rec, ans: new Array(doc.pages.length).fill(null), M: null, edits: { ...blank(), ...(rec?.edits || {}) }, page: 0, q: q || '', hits: [], hit: null, res: null, step: null, stack: [], nets: false, mark: null, busy: true });
   $('q').value = S.q; $('clear').hidden = !S.q; V.low.clear(); V.page = null; V.setPage(doc.pages[0]); V.fit(null, { ms: 0 });
   render(); bar();
   const n = doc.pages.length, bad = [], left = new Set(doc.pages.keys()), part = new Array(n).fill(0); let t0 = performance.now(), kept = t0, done = 0;
-  const say = s => { if (n > 2 || doc.pages[0].kind !== 'mau') progress(n > 1 ? `Đang nhận dạng bản vẽ, xong ${done} trên ${n} trang` : s || 'Đang nhận dạng bản vẽ', part.reduce((a, b) => a + b, 0) / n); };
+  const say = s => { if (n > 2 || doc.pages[0].kind !== 'mau') progress(n > 1 ? `Đang nhận dạng bản vẽ, xong ${done} trên ${n} trang` : s ? 'Đang ' + s : 'Đang nhận dạng bản vẽ', part.reduce((a, b) => a + b, 0) / n); };
   const one = async i => {
     try {
-      const page = doc.pages[i]; let raw = await page.read();
+      await readPage(doc, i, (s, f) => { part[i] = f || 0; if (S.doc === doc) say(s); });
       if (S.doc !== doc) return;
-      if (wantsScan(raw, page)) raw = await readScan(page, raw, { saved: rec?.ocr?.[i], keep: v => { if (S.doc === doc) (S.rec.ocr ||= {})[i] = v; }, say: (s, f) => { part[i] = f || 0; if (S.doc === doc) say(s); } });
-      if (S.doc !== doc) return;
-      if (page.rot) V.drop(page);
-      S.ans[i] = nameEverything(analyze(normalize(raw)));
     } catch (e) { if (S.doc !== doc) return; console.error('Trang', i + 1, e); bad.push(i + 1); }
     part[i] = 1; done++; say();
     if (left.size && performance.now() - t0 > 1500) { rebuild(); t0 = performance.now(); if (S.q && !S.hit) go(S.q, true); if (t0 - kept > 15000) { kept = t0; persist(); } await new Promise(r => setTimeout(r, 0)); }
@@ -63,6 +71,30 @@ async function begin(doc, rec, q) {
 function rebuild() {
   S.M = buildModel(S.ans, S.edits);
   if (S.hit) { const f = relocate(S.hit); if (f) { S.hit = f; retrace(); } else { S.hit = S.res = S.step = null; } }
+}
+
+/** Đọc lại các trang có chiều xoay vừa đổi. */
+async function reread(list) {
+  const doc = S.doc, on = S.page, bad = []; S.busy = true; S.hit = S.res = S.step = S.mark = null; S.stack = []; stopTool(); render();
+  for (const i of list) {
+    S.ans[i] = null; if (S.rec?.ocr) delete S.rec.ocr[i];
+    try { await readPage(doc, i, (s, f) => { if (S.doc === doc) progress(`Đang đọc lại trang ${i + 1}${s ? ', ' + s : ''}`, f); }); } catch (e) { if (S.doc !== doc) return; console.error('Trang', i + 1, e); bad.push(i + 1); }
+    if (S.doc !== doc) return;
+  }
+  stopScan(); S.busy = false; progress(null); rebuild(); if (S.q) go(S.q, true); else render();
+  showPage(on); inset(); V.fit(null, { ms: 0 }); persist();
+  if (bad.length) toast(`Không nhận dạng được trang ${bad.join(', ')}. Vẫn xem được bản vẽ ở trang đó.`, 6000);
+}
+/** Xoay trang đang xem k lần 90 độ theo chiều kim đồng hồ. Các chỗ đã sửa tay trên trang được xoay theo. */
+function turnPage(k) {
+  const i = S.page, g = S.doc.pages[i], w = g.w, h = g.h, to = (v, p, x, y) => { if (p === i && v[x] !== undefined) [v[x], v[y]] = turnPoint(v[x], v[y], w, h, k); };
+  for (const l of ['joins', 'cuts', 'tags', 'sources']) S.edits[l] = S.edits[l].map(z => { const v = { ...z }; to(v, v.p, 'x', 'y'); to(v, v.p, 'x1', 'y1'); to(v, v.p2 ?? v.p, 'x2', 'y2'); return v; });
+  S.edits.turn = { ...S.edits.turn, [i]: (g.turn + k) % 4 };
+  return reread([i]);
+}
+function turnDialog() {
+  const b = (s, k) => h('button', { type: 'button', onclick: () => { $('dlg').close(); turnPage(k); } }, s);
+  dialog(S.doc.pages.length > 1 ? `Xoay trang ${S.page + 1}` : 'Xoay trang', h('div', null, h('p', null, 'Dùng khi chữ trên trang nằm ngang hông hoặc lộn ngược. Trang được đọc lại sau khi xoay, các chỗ đã sửa tay vẫn giữ.'), h('div', { cls: 'chips' }, b('Xoay phải 90 độ', 1), b('Xoay trái 90 độ', 3), b('Xoay 180 độ', 2))), [['Hủy', null]]);
 }
 
 /** Sau khi dựng lại mô hình, số hiệu phần tử có thể đổi nên phải tìm lại vị trí đang xem theo tọa độ. */
@@ -369,7 +401,7 @@ function move(d) { const n = sug.length; if ($('sug').hidden || !n) return sugge
 
 const TOOLS = { join: ['Nối dây', 'Chạm vào hai điểm cần nối liền với nhau.'], cut: ['Cắt dây', 'Chạm vào chỗ dây bị nối nhầm để cắt rời.'], tag: ['Đặt tên', 'Chạm vào thiết bị hoặc cực để đặt lại tên.'], src: ['Đặt nguồn', 'Chạm vào dây hoặc cực là nguồn cấp hoặc cực về.'] };
 const countEdits = () => S.edits.joins.length + S.edits.cuts.length + S.edits.tags.length + S.edits.sources.length;
-const anyEdit = () => countEdits() > 0 || !!S.edits.groups;
+const anyEdit = () => countEdits() > 0 || !!S.edits.groups || !!S.edits.turn;
 function startTool() { S.nets = false; setTool('join'); render(); }
 function setTool(t) { S.tool = t; S.pick1 = null; $('stage').classList.add('edit'); drawTools(); V.changed(); }
 function stopTool() { S.tool = null; S.pick1 = null; $('stage').classList.remove('edit'); $('tools').hidden = true; }
@@ -454,7 +486,7 @@ async function image(share) {
 async function menu() {
   const m = $('menu'); if (!m.hidden) return closeMenu();
   const docs = await listDocs(), B = (s, f, dis) => h('button', { type: 'button', disabled: dis, onclick: () => { closeMenu(); f(); } }, s), ready = S.M && !S.busy;
-  m.replaceChildren(); put(m, B('Xem các mạch đã nhận ra', () => { S.nets = true; stopTool(); render(); openSheet(false); V.fit(null); V.changed(); }, !ready), B('Sửa nhận dạng', () => { startTool(); openSheet(false); }, !ready), S.doc.pages.length > 1 && B('Cụm trang theo tủ', groupsDialog, !ready),
+  m.replaceChildren(); put(m, B('Xem các mạch đã nhận ra', () => { S.nets = true; stopTool(); render(); openSheet(false); V.fit(null); V.changed(); }, !ready), B('Sửa nhận dạng', () => { startTool(); openSheet(false); }, !ready), S.doc.pages.length > 1 && B('Cụm trang theo tủ', groupsDialog, !ready), B('Xoay trang này', turnDialog, !ready),
     B('Xuất phần sửa tay', async () => { toast(await saveFile('sua-' + S.doc.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\d]+/gu, '-').slice(0, 60) + '.json', new Blob([JSON.stringify({ loai: 'nhi-thu-sua', id: S.doc.id, ten: S.doc.name, edits: S.edits }, null, 1)], { type: 'application/json' }), 'Đã lưu phần sửa tay.')); }, !anyEdit()), B('Nhập phần sửa tay', () => $('fixfile').click(), !ready),
     h('hr'), B('Hướng dẫn', help), B('Bản vẽ mẫu', () => showSample('YT1')),
     docs.length > 0 && h('h2', null, 'Đã mở trên máy này'), docs.slice(0, 12).map(d => h('div', { cls: 'rec' }, h('button', { type: 'button', title: d.name, onclick: async () => { closeMenu(); const f = await getFiles(d.id); if (f) openList(f, d, d.q); else { toast('Máy này không còn giữ file, hãy mở lại.'); $('file').click(); } } }, d.name), h('button', { type: 'button', 'aria-label': 'Xóa ' + d.name + ' khỏi máy này', onclick: async e => { await dropDoc(d.id); if (S.rec?.id === d.id) S.rec = { ...S.rec, id: 'x' }; e.target.closest('.rec').remove(); } }, 'Xóa'))),
@@ -464,11 +496,13 @@ async function menu() {
 function closeMenu() { $('menu').hidden = true; $('more').setAttribute('aria-expanded', 'false'); }
 
 const help = () => dialog('Cách dùng', h('div', null,
-  h('ol', null, h('li', null, 'Mở bản vẽ PDF, DXF hoặc ảnh. Chọn được nhiều file một lúc, mỗi file là một tờ.'), h('li', null, 'Nhập vị trí: tên thiết bị (YT1), chân (K1:A1), cực (X1:7 hoặc X1 7), số dây (133). Thêm "trang 2" để chỉ tìm trong trang đó. Hoặc chạm vào dây trên bản vẽ.'), h('li', null, 'Bấm mũi tên để đi từng đoạn từ nguồn. Màu đỏ là đường cấp, màu xanh là đường về, màu vàng là chỗ suy luận.')),
+  h('ol', null, h('li', null, 'Mở bản vẽ PDF, DXF hoặc ảnh. Chọn được nhiều file một lúc.'), h('li', null, 'Nhập vị trí: tên thiết bị (YT1), chân (K1:A1), cực (X1:7 hoặc X1 7), số dây (133). Thêm "trang 2" để chỉ tìm trong trang đó. Hoặc chạm vào dây trên bản vẽ.'), h('li', null, 'Bấm mũi tên để đi từng đoạn từ nguồn. Màu đỏ là đường cấp, màu xanh là đường về, màu vàng là chỗ suy luận.')),
   h('h3', null, 'Loại file nên dùng'), h('p', null, 'Tốt nhất là PDF xuất trực tiếp từ phần mềm CAD hoặc DXF. Bản scan đọc kém chính xác hơn, cần kiểm tra lại. File DWG phải lưu sang DXF hoặc in ra PDF trước.'),
   h('h3', null, 'Khi dò chưa đúng'), h('p', null, 'Mở "Xem các mạch đã nhận ra" để thấy chỗ đứt hoặc nối nhầm, rồi dùng "Sửa nhận dạng" để nối, cắt, đặt tên hoặc chỉ định nguồn. Phần sửa được nhớ theo từng bản vẽ.'),
   h('p', null, 'File có nhiều tủ dùng trùng số dây: mở "Cụm trang theo tủ" để khai báo trang nào thuộc tủ nào, tránh nối nhầm sang tủ khác.'),
-  h('h3', null, 'Bảo mật'), h('p', null, 'Bản vẽ được đọc và lưu ngay trong trình duyệt của máy này, không gửi đi đâu. Dùng máy chung thì xóa bản vẽ trong trình đơn khi xong việc.')));
+  h('h3', null, 'Ảnh chụp bằng điện thoại'), h('p', null, 'Chụp thẳng góc, lấy đủ khung bản vẽ, đủ sáng, không bóng tay. Ứng dụng tự nắn ảnh méo và tự xoay theo chiều chữ. Nếu xoay chưa đúng, dùng "Xoay trang này" trong trình đơn. Bản vẽ A3 cần ảnh rộng từ 3000 điểm ảnh, gửi qua Zalo thì gửi dạng file để ảnh không bị nén.'),
+  h('h3', null, 'Bảo mật'), h('p', null, 'Bản vẽ được đọc và lưu ngay trong trình duyệt của máy này, không gửi đi đâu. Dùng máy chung thì xóa bản vẽ trong trình đơn khi xong việc.'),
+  h('p', null, h('button', { type: 'button', cls: 'link', onclick: () => dialog('Giấy phép thư viện đi kèm', h('pre', { cls: 'lic', tabindex: '0' }, $('lic').content.textContent)) }, 'Giấy phép thư viện đi kèm'))));
 
 function pagesDialog() {
   const r = path(), has = new Set(r ? r.steps.map(s => s.p) : []);
@@ -488,7 +522,9 @@ $('fixfile').onchange = async e => {
     const page = v => Number.isInteger(v.p) && v.p >= 0 && v.p < S.doc.pages.length, txt = s => String(s ?? '').slice(0, 40);
     S.edits = { joins: (E.joins || []).filter(v => page(v) && [v.x1, v.y1, v.x2, v.y2].every(num)), cuts: (E.cuts || []).filter(v => page(v) && num(v.x) && num(v.y)), tags: (E.tags || []).filter(v => page(v) && num(v.x) && num(v.y)).map(v => ({ ...v, s: txt(v.s) })), sources: (E.sources || []).filter(v => page(v) && num(v.x) && num(v.y) && ['+', '-', 'L', 'N'].includes(v.pol)).map(v => ({ ...v, s: txt(v.s) })) };
     if (Array.isArray(E.groups)) S.edits.groups = E.groups.filter(Array.isArray).map(l => l.filter(p => page({ p }))).filter(l => l.length);
-    applied(); toast(countEdits() ? `Đã áp dụng ${countEdits()} chỗ sửa.` : 'Đã áp dụng phần sửa.');
+    const T = {}; for (const [p, k] of Object.entries(E.turn || {})) if (page({ p: +p }) && [0, 1, 2, 3].includes(k)) T[p] = k; if (Object.keys(T).length) S.edits.turn = T;
+    const again = Object.keys(T).map(Number).filter(p => S.doc.pages[p].turn !== T[p]); if (again.length) await reread(again); else applied();
+    toast(countEdits() ? `Đã áp dụng ${countEdits()} chỗ sửa.` : 'Đã áp dụng phần sửa.');
   } catch (_) { toast('File này không phải phần sửa tay của ứng dụng.'); }
 };
 $('find').onsubmit = e => { e.preventDefault(); if (act >= 0) return choose(act); $('q').blur(); go($('q').value); if (S.hit && narrow.matches) openSheet(false); };

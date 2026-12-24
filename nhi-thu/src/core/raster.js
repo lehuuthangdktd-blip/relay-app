@@ -210,6 +210,7 @@ export function vectorize(b0, w, h, { boxes = [], unit = 0 } = {}) {
     const at = vertical ? (k, r) => b[r * w + k] : (k, r) => b[k * w + r], M = vertical ? w : h, N = vertical ? h : w, add = [];
     for (const l of src) for (const e of [l.a, l.b]) {
       if (l.short || dst.some(m => Math.abs(m.c - e) <= 1.4 * sw + 2 && l.c >= m.a - 2 * sw && l.c <= m.b + 2 * sw)) continue;
+      if (circles.some(q => Math.abs(Math.hypot((vertical ? l.c : e) - q.x, (vertical ? e : l.c) - q.y) - q.r) < 1.5 * sw + 1)) continue; // cung tròn ngay đầu dây không phải vạch
       const c = Math.round(l.c - 0.5); let best = null;
       for (let r = Math.max(0, Math.round(e - 1.3 * sw)); r <= Math.min(N - 1, e + 1.3 * sw); r++) {
         let p = c, q = c; while (p > 0 && at(p - 1, r)) p--; while (q < M - 1 && at(q + 1, r)) q++;
@@ -227,6 +228,16 @@ export function vectorize(b0, w, h, { boxes = [], unit = 0 } = {}) {
   snapLines(hs, vs, blobs, circles, sw, u);
   for (const l of hs) if (l.b - l.a > 0.8 * sw) line(l.a, l.c, l.b, l.c, l.t);
   for (const l of vs) if (l.b - l.a > 0.8 * sw) line(l.c, l.a, l.c, l.b, l.t);
+  // nét xiên bị nét khác cắt ngang làm đứt (dấu X trong đèn): nối lại khi hai mẩu thẳng hàng và chỗ hở có mực
+  for (let i = 0; i < obl.length; i++) for (let j = i + 1; j < obl.length; j++) {
+    const p = obl[i], q = obl[j]; let m = null;
+    for (const a of [0, 2]) for (const c of [0, 2]) { const d = Math.hypot(p[a] - q[c], p[a + 1] - q[c + 1]); if (d <= 3 * sw + 2 && (!m || d < m.d)) m = { d, a, c }; }
+    if (!m) continue;
+    const [x1, y1, x2, y2] = [p[2 - m.a], p[3 - m.a], q[2 - m.c], q[3 - m.c]], L = Math.hypot(x2 - x1, y2 - y1), off = (x, y) => Math.abs((x - x1) * (y2 - y1) - (y - y1) * (x2 - x1)) / L;
+    if (L < Math.hypot(p[2] - p[0], p[3] - p[1]) + Math.hypot(q[2] - q[0], q[3] - q[1]) - sw || Math.max(off(p[m.a], p[m.a + 1]), off(q[m.c], q[m.c + 1])) > 0.9 * sw + 1) continue;
+    if (!b[Math.floor((p[m.a + 1] + q[m.c + 1]) / 2) * w + Math.floor((p[m.a] + q[m.c]) / 2)]) continue;
+    obl[i] = [x1, y1, x2, y2]; obl.splice(j, 1); j = i;
+  }
   // kéo hai đầu nét xiên tới đầu dây gần nhất (bị cụt do xóa phần giao)
   const ends = []; for (const l of hs) ends.push([l.a, l.c], [l.b, l.c]); for (const l of vs) ends.push([l.c, l.a], [l.c, l.b]);
   for (const s of obl) {
@@ -360,6 +371,20 @@ export function findCircles(b, w, h, u, sw) {
     let best = null;
     for (let m = 1; m < 1 << nb.length; m++) { const set = [a]; for (let j = 0; j < nb.length; j++) if (m >> j & 1) set.push(nb[j]); const c = test(set); if (c && (!best || c.hs.length > best.hs.length)) best = c; }
     if (best) { out.push(best); if (nb.length < 4 || best.hs.length > 2) best.hs.forEach(q => used.add(q.id)); }
+  }
+  // cực đấu dây nhỏ có dây chạy xuyên qua hoặc có gạch chéo: lỗ tròn bị chia thành hai nửa bằng nhau; có dấu X thì thành bốn phần
+  const bit = comps.filter(c => c && !c.edge && !used.has(c.id) && c.n >= Math.max(5, 0.2 * sw * sw) && Math.max(c.x1 - c.x0, c.y1 - c.y0) < 1.8 * u).sort((p, q) => p.x0 - q.x0);
+  const par = bit.map((_, i) => i), top = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; }, sets = new Map(), g = 1.7 * sw + 1;
+  for (let i = 0; i < bit.length; i++) for (let j = i + 1; j < bit.length && bit[j].x0 - bit[i].x1 <= 1.8 * u + g; j++) if (bit[j].x0 - bit[i].x1 <= g && Math.max(bit[i].y0, bit[j].y0) - Math.min(bit[i].y1, bit[j].y1) <= g) par[top(j)] = top(i);
+  bit.forEach((c, i) => { const k = top(i); if (!sets.has(k)) sets.set(k, []); sets.get(k).push(c); });
+  for (const l of sets.values()) {
+    if (l.length !== 2 && l.length !== 4) continue;
+    const ns = l.map(c => c.n); if (Math.min(...ns) < 0.5 * Math.max(...ns)) continue;
+    const x0 = Math.min(...l.map(c => c.x0)), y0 = Math.min(...l.map(c => c.y0)), x1 = Math.max(...l.map(c => c.x1)) + 1, y1 = Math.max(...l.map(c => c.y1)) + 1, asp = (x1 - x0) / (y1 - y0), ri = (x1 - x0 + y1 - y0) / 4, t = sw / 2;
+    if (asp < 0.76 || asp > 1.32 || ri < 0.12 * u || ri > 0.9 * u || ri < 1.15 * t) continue;
+    const x = (x0 + x1) / 2, y = (y0 + y1) / 2, r = ri + sw / 2, band = 2 * (t * Math.sqrt(ri * ri - t * t) + ri * ri * Math.asin(t / ri)), k = ns.reduce((p, q) => p + q) / (Math.PI * ri * ri - (l.length === 2 ? band : 2 * band - sw * sw));
+    if (k < 0.5 || k > 1.7 || !b[Math.floor(y) * w + Math.floor(x)] || Math.hypot(l.reduce((q, c) => q + c.x0 + c.x1 + 1, 0) / 2 / l.length - x, l.reduce((q, c) => q + c.y0 + c.y1 + 1, 0) / 2 / l.length - y) > 0.25 * ri + 0.5) continue;
+    if (ring(b, w, h, x, y, r, sw) >= 0.9 && ring(b, w, h, x, y, r + 1.7 * sw + 0.06 * r, 0) <= 0.42) out.push({ x, y, r });
   }
   // bỏ trùng
   return out.filter((c, i) => !out.some((d, j) => j < i && Math.hypot(c.x - d.x, c.y - d.y) < 0.3 * d.r && Math.abs(c.r - d.r) < 0.3 * d.r)).map(({ x, y, r }) => ({ x, y, r }));

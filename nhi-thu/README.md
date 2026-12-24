@@ -1,0 +1,120 @@
+# Dò mạch nhị thứ
+
+Mở một bản vẽ nhị thứ, nhập vị trí cần xem, ứng dụng tô sáng và liệt kê từng đoạn mạch từ nguồn đến vị trí đó, kể cả khi mạch đi qua nhiều tờ.
+
+Toàn bộ ứng dụng nằm trong một file `index.html`. Không cài đặt, không cần máy chủ, không cần mạng.
+
+## An toàn trước khi dùng
+
+Kết quả đọc từ nét vẽ, không phải hiện trạng đấu nối. Bản vẽ có thể đã cũ hoặc khác thực tế. Trước khi thao tác phải đối chiếu tại tủ và đo kiểm tra không còn điện theo quy trình của đơn vị. Không dùng kết quả này thay cho sơ đồ hoàn công, phiếu công tác hoặc phiếu thao tác.
+
+## Cách dùng
+
+1. Mở `index.html` bằng Chrome hoặc Edge. Safari 16 và Firefox 115 trở lên được hỗ trợ khi đóng gói nhưng chưa thử trực tiếp.
+2. Bấm "Mở bản vẽ" và chọn file, hoặc kéo thả file vào trang. Chọn được nhiều file một lúc, mỗi file là một hoặc nhiều tờ.
+3. Nhập vị trí vào ô phía trên rồi bấm "Dò mạch", hoặc chạm thẳng vào dây trên bản vẽ.
+4. Bấm mũi tên để đi từng đoạn. Nếu có nhiều nhánh cấp song song thì chọn từng nhánh.
+5. "Sao chép các bước" để dán vào Zalo, "Lưu ảnh" để gửi kèm hình.
+
+Lần đầu mở, ứng dụng hiện sẵn một bản vẽ mẫu đã dò đến cuộn cắt YT1. Ba file trong thư mục `mau/` là cùng bản vẽ đó ở dạng PDF, DXF và ảnh scan để thử.
+
+### Cách nhập vị trí
+
+| Cần xem | Nhập |
+|---|---|
+| Thiết bị, cuộn dây, đèn | `YT1`, `YC`, `86` |
+| Chân thiết bị | `K1:A1` |
+| Cực hàng kẹp | `X1:7` hoặc `X1 7` |
+| Số dây | `133` hoặc `dây 133` |
+| Chỉ tìm trong một trang | `K1 trang 2` |
+
+### Màu trên bản vẽ
+
+| Màu | Ý nghĩa |
+|---|---|
+| Đỏ | Đường từ nguồn đến vị trí |
+| Xanh | Đường về cực âm hoặc trung tính |
+| Vàng | Chỗ suy luận, bản vẽ không thể hiện rõ, cần kiểm tra |
+
+Với mỗi tiếp điểm, danh sách ghi trạng thái vẽ (thường mở, thường đóng) và điều kiện để có điện đi qua (phải đóng lại, phải giữ nguyên).
+
+## Loại file
+
+| File | Dùng được | Ghi chú |
+|---|---|---|
+| PDF xuất từ phần mềm CAD | Tốt nhất | Đọc trực tiếp nét vẽ và chữ, kể cả chữ dạng nét SHX |
+| DXF | Tốt nhất | Mỗi layout là một tờ |
+| PDF scan | Được, kém chính xác hơn | Nên scan 300 dpi trở lên. Phải so lại tên và số với bản gốc |
+| Ảnh chụp JPG, PNG | Được, kém chính xác hơn | Tự nắn ảnh méo, tự xoay theo chiều chữ. Xem mục dưới |
+| DWG | Không đọc trực tiếp | Trong AutoCAD gõ `DXFOUT`, hoặc in bằng máy in `DWG To PDF.pc3` |
+
+## Chụp bản vẽ bằng điện thoại
+
+- Chụp thẳng góc, lấy đủ khung bản vẽ, đủ sáng, không có bóng tay. Trải phẳng giấy, vì nếp gấp và giấy cong không nắn được.
+- Bản vẽ A3 cần ảnh rộng từ 3000 điểm ảnh. Gửi qua Zalo thì gửi dạng file để ảnh không bị nén.
+- Trang bị xoay sai chiều: mở trình đơn, chọn "Xoay trang này". Các chỗ đã sửa tay trên trang được giữ nguyên.
+
+## Nhiều tủ dùng trùng số dây
+
+Bộ bản vẽ nhiều ngăn lộ thường lặp lại cùng sơ đồ với cùng số dây. Ứng dụng tự chia trang thành cụm, mỗi cụm là một tủ, và chỉ nối số dây trùng nhau trong cùng một cụm. Nếu chia chưa đúng, mở trình đơn, chọn "Cụm trang theo tủ" và ghi trang của từng tủ, mỗi tủ một dòng:
+
+```
+1-3
+4-6
+7-9
+```
+
+Trang không ghi ở dòng nào là trang dùng chung.
+
+## Khi dò chưa đúng
+
+Mở trình đơn, chọn "Xem các mạch đã nhận ra". Mỗi mạch nối liền có một màu, nhìn là thấy chỗ đứt hoặc chỗ nối nhầm. Sau đó dùng "Sửa nhận dạng" để nối dây, cắt dây, đặt tên hoặc chỉ định nguồn. Phần sửa được nhớ theo từng bản vẽ, xuất được ra file để dùng trên máy khác.
+
+## Độ chính xác đã đo
+
+Đo trên 9 bộ bản vẽ mạch điều khiển công khai (100 trang, theo ký hiệu IEC của châu Âu), riêng dòng số dây có thêm 1 bộ 7 trang. Chưa đo trên bản vẽ của nhà máy nào.
+
+| Nội dung | Kết quả |
+|---|---|
+| Nối dây đúng, file PDF từ phần mềm | 1872/1889 (99,1%) |
+| Phần tử hai cực đúng đầu nối, file PDF từ phần mềm | 716/723 (99,0%) |
+| Gõ tên tìm đúng vị trí, file PDF từ phần mềm | 93,2% của 516 vị trí |
+| Số dây gắn đúng dây, file PDF từ phần mềm | 364/387 (94,1%) |
+| Đọc đúng nhãn trên bản scan giả lập 300 dpi, nghiêng và có nhiễu | 578/662 (87,3%), 5 trang |
+| Đọc đúng nhãn trên ảnh chụp giả lập rộng 4000 điểm ảnh, méo phối cảnh 3% | 474/533 (88,9%), 4 trang |
+| Đọc đúng nhãn trên ảnh chụp giả lập rộng 2048 điểm ảnh, méo phối cảnh 3% | 443/533 (83,1%), 4 trang |
+
+Ảnh scan và ảnh chụp ở trên được tạo bằng máy tính từ file PDF, chưa phải ảnh chụp thật.
+
+## Giới hạn đã biết
+
+- Mạch bên trong rơ le số, PLC không có trên bản vẽ. Khi đường mạch đi qua các thiết bị này, phần bên trong được ghi là phỏng đoán.
+- Ký hiệu vẽ riêng của từng hãng có thể không nhận ra, khi đó đường mạch bị đứt tại ký hiệu và cần nối tay.
+- Dây vẽ liền phía sau tiếp điểm làm tiếp điểm bị bỏ qua.
+- Trên bản scan, chữ đè lên nét vẽ hoặc hai nhãn đè lên nhau hay bị đọc sai.
+- Các tủ có sơ đồ khác nhau nhưng dùng trùng số dây không tự chia cụm được, phải khai báo trong "Cụm trang theo tủ".
+- Danh sách hiện tối đa 12 nhánh cấp song song.
+
+## Bảo mật
+
+- Bản vẽ được đọc ngay trong trình duyệt, không gửi đi đâu. Trang có quy tắc CSP chặn kết nối tới máy chủ khác.
+- Bản vẽ đã mở được lưu trong trình duyệt của máy đó để mở lại nhanh. Dùng máy chung thì xóa trong trình đơn khi xong việc.
+- Kho mã này là kho công khai. Không đưa bản vẽ thật lên đây. Thư mục `ban-ve/` đã được loại khỏi git.
+
+## Dành cho người sửa mã
+
+```
+npm ci
+npm run build                  # tạo lại index.html
+npm test                       # kiểm thử phần nhận dạng và dò mạch
+node test/trinh-duyet.mjs      # thử trên Chromium thật, cần Playwright, chạy sau khi build
+```
+
+| Thư mục | Nội dung |
+|---|---|
+| `src/core/` | Đọc PDF, DXF, ảnh scan; nhận dạng dây và ký hiệu; đặt tên; dò đường. Không phụ thuộc trình duyệt |
+| `src/app/` | Giao diện |
+| `test/` | Kiểm thử và bộ tạo bản vẽ mẫu |
+| `mau/` | Bản vẽ mẫu, số liệu tự đặt |
+
+Giấy phép các thư viện đi kèm nằm trong `GIAY-PHEP-THU-VIEN.txt`.

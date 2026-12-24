@@ -27,12 +27,22 @@ export function findTextLines(b0, w, h) {
     for (const [dx, dy, n] of ways) { const t = 0.7 * sw + 1, e = c.r + n + sw; wipe(Math.min(c.x, c.x + dx * e) - (dx ? 0 : t), Math.min(c.y, c.y + dy * e) - (dy ? 0 : t), Math.max(c.x, c.x + dx * e) + (dx ? 0 : t), Math.max(c.y, c.y + dy * e) + (dy ? 0 : t)); }
   }
   const { lab, comps } = components(b, w, h, 1, true);
+  // viền mảnh còn sót dọc theo dây vừa xóa, dễ bị ghép vào nhãn đứng cạnh thành một nét chữ: mọi điểm đều nằm sát chỗ vừa xóa
+  const gone = i => b0[i] && !b[i], fringe = c => {
+    let far = Math.floor(0.15 * c.n), touch = false;
+    for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) {
+      const i = y * w + x; if (lab[i] !== c.id) continue;
+      if ((x && gone(i - 1)) || (x < w - 1 && gone(i + 1)) || (y && gone(i - w)) || (y < h - 1 && gone(i + w))) touch = true;
+      else if (!((x > 1 && gone(i - 2)) || (x < w - 2 && gone(i + 2)) || (y > 1 && gone(i - 2 * w)) || (y < h - 2 && gone(i + 2 * w))) && --far < 0) return false;
+    }
+    return touch;
+  };
   const big = [], small = [], tiny = []; // tiny: đốm rất nhỏ, chỉ dùng khi ghép được thành dấu hai chấm
   for (const c of comps) {
     if (!c) continue;
     const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1, S = Math.max(bw, bh), fill = c.n / (bw * bh);
     c.w = bw; c.h = bh; c.cx = (c.x0 + c.x1 + 1) / 2; c.cy = (c.y0 + c.y1 + 1) / 2;
-    if (S > 2.6 * u0) continue;
+    if (S > 2.6 * u0 || (S > 0.7 * u0 && fringe(c))) continue;
     if (c.n < 0.25 * sw * sw) { if (c.n >= 3 && S >= 2) tiny.push(c); continue; }
     c.bar = fill > 0.8 && Math.min(bw, bh) <= 1.8 * sw + 1 && S > 1.5 * Math.min(bw, bh); // nét thẳng: gạch nối, chữ I, số 1 không chân, hoặc một nét đứt
     if (S < Math.max(7, 0.36 * u0) || (c.bar && S < 0.58 * u0)) { small.push(c); continue; } // dấu chấm, hai chấm, gạch nối, dấu tiếng Việt
@@ -111,7 +121,7 @@ export function findTextLines(b0, w, h) {
   return { u: hs.length > 7 ? hs[Math.floor(hs.length * 0.75)] : u0, sw, lab, lines: out };
 }
 
-/** Cắt một dòng chữ thành ảnh xám nền trắng, cao đúng cỡ bộ đọc cần; chữ đứng được xoay nằm ngang (down: chữ đọc từ trên xuống). */
+/** Cắt một dòng chữ thành ảnh xám nền trắng, cao đúng cỡ bộ đọc cần; chữ đứng được xoay nằm ngang (down: chữ đọc từ trên xuống, hoặc chữ ngang bị lộn ngược). */
 export function cropLine(g, lab, w, h, l, down = false, { h: LH, pad: py, side: px } = LINE) {
   const [x0, y0, x1, y1] = l.box, bw = x1 - x0, bh = y1 - y0, S = bw + 4, T = bh + 4, src = new Float32Array(S * T).fill(255);
   // chỉ giữ điểm ảnh thuộc chữ và viền sát chữ
@@ -128,7 +138,7 @@ export function cropLine(g, lab, w, h, l, down = false, { h: LH, pad: py, side: 
     let z = 0;
     for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
       const p = (x - px + (i + 0.5) / m) / k, q = (y - py + (j + 0.5) / m) / k; // tọa độ dọc theo chữ, ngang chữ
-      const fx = (l.up ? (down ? bw - q : q) : p) + 1.5, fy = (l.up ? (down ? p : bh - p) : q) + 1.5, a = Math.floor(fx), c = Math.floor(fy), u = fx - a, v = fy - c;
+      const fx = (l.up ? (down ? bw - q : q) : down ? bw - p : p) + 1.5, fy = (l.up ? (down ? p : bh - p) : down ? bh - q : q) + 1.5, a = Math.floor(fx), c = Math.floor(fy), u = fx - a, v = fy - c;
       z += (at(a, c) * (1 - u) + at(a + 1, c) * u) * (1 - v) + (at(a, c + 1) * (1 - u) + at(a + 1, c + 1) * u) * v;
     }
     o[y * W + x] = Math.max(0, Math.min(255, ((z / m / m - lo) * 255) / Math.max(40, 235 - lo)));
@@ -154,17 +164,35 @@ export function fixText(s) {
 /** Hai nhãn đứng sát nhau bị đọc liền: X0.2X0.3 */
 function parts(s) { const m = s.match(/[A-Z]+\d*[.:]\d+|\S+/g) || []; return m.length > 1 && m.every(x => /^[A-Z]+\d*[.:]\d+$/.test(x)) ? m : null; }
 
+/** Đọc một dòng. miss: số ký tự bị bỏ sót so với số nét chữ rời đếm được. 406 đọc ngược thành "90" vì số 4 lộn ngược không ra chữ nào. */
+const readOne = (g, F, w, h, read, l, down) => { const r = read(cropLine(g, F.lab, w, h, l, down)); return { s: fixText(r.s), c: r.c, miss: Math.max(0, l.n - r.s.replace(/[^\p{L}\d]/gu, '').length) }; };
+const pt = r => r.c - 25 * r.miss;
+
+/**
+ * Ảnh chụp, bản quét hay bị xoay: đọc thử một số nhãn theo các chiều, trả về số lần cần xoay 90 độ theo chiều kim đồng hồ
+ * để chữ đứng xuôi. Số dây có thể ghi dọc theo dây, còn chữ dài (tên bản vẽ, mô tả) gần như luôn nằm ngang nên được tính nặng hơn.
+ */
+export function wayUp(g, F, w, h, read) {
+  const W = l => Math.min(l.n, 20) ** 2, sum = l => l.reduce((s, x) => s + W(x), 0);
+  const pick = up => F.lines.filter(l => !!l.up === up && l.n > 2 && l.n < 36).sort((a, b) => b.n - a.n), A = pick(false), B = pick(true), some = l => l.slice(0, 16);
+  const one = (l, down) => readOne(g, F, w, h, read, l, down), a0 = some(A).map(l => one(l, false)), fine = (r, i) => r.c >= 80 && r.miss <= 0.12 * A[i].n;
+  if (sum(A) >= sum(B) && a0.length > 3 && a0.filter(fine).length >= 0.5 * a0.length) return 0;
+  const n = [0, 0, 0, 0], vote = (l, p, q, i, j) => { if (Math.abs(pt(p) - pt(q)) >= 40 && Math.max(pt(p), pt(q)) >= 60) n[pt(p) > pt(q) ? i : j] += W(l); };
+  some(A).forEach((l, i) => vote(l, a0[i], one(l, true), 0, 2)); some(B).forEach(l => vote(l, one(l, false), one(l, true), 1, 3));
+  const best = [1, 2, 3].sort((x, y) => n[y] - n[x])[0];
+  return n[best] >= 60 && n[best] > (best !== 2 && h > w ? 1 : 1.6) * n[0] ? best : 0;
+}
+
 /**
  * Đọc mọi dòng chữ tìm được. read(ảnh) trả về {s, c}: chữ và độ tin cậy 0..100.
  * Kết quả: [{ s, c, box, up, down }], tọa độ điểm ảnh.
  */
 export function readTexts(g, F, w, h, read, say) {
   const L = F.lines, out = [], ups = []; let n = 0;
-  // miss: số ký tự bị bỏ sót so với số nét chữ rời đếm được. 406 đọc ngược thành "90" vì số 4 lộn ngược không ra chữ nào.
-  const go = (l, down) => { const r = read(cropLine(g, F.lab, w, h, l, down)); return { s: fixText(r.s), c: r.c, miss: Math.max(0, l.n - r.s.replace(/[^\p{L}\d]/gu, '').length) }; };
+  const go = (l, down) => readOne(g, F, w, h, read, l, down);
   for (const l of L) { if (l.up) ups.push({ l, a: go(l, false), b: go(l, true) }); else out.push({ l, ...go(l, false) }); if (++n % 20 === 0) say?.(n / L.length); }
   // chữ dựng đứng: xem cả trang nghiêng về hướng nào, vì 16 xoay ngược vẫn đọc được thành 91
-  const pt = r => r.c - 25 * r.miss; let up = 0, dn = 0;
+  let up = 0, dn = 0;
   for (const { a, b } of ups) if (Math.abs(pt(a) - pt(b)) >= 40 && Math.max(pt(a), pt(b)) >= 75 && (pt(a) > pt(b) ? a.s : b.s).length > 1) pt(a) > pt(b) ? up++ : dn++;
   const force = up + dn > 2 ? (dn < 0.15 * (up + dn) ? false : up < 0.15 * (up + dn) ? true : null) : up ? false : null;
   for (const { l, a, b } of ups) { const x = force ? b : a, y = force ? a : b, other = x.miss && !y.miss && y.c >= 80; const down = force === null || other ? pt(b) > pt(a) + 4 : force; out.push({ l, down, ...(down ? b : a) }); }

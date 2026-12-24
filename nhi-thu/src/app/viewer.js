@@ -41,7 +41,8 @@ export class Viewer {
     if (this.page === page) this.changed();
   }
 
-  drop(page) { this.low.delete(page); if (this.page === page) { this.hi = null; this.makeLow(page); } }
+  /** Trang vừa được nắn, xoay: bỏ ảnh cũ và vẽ lại. */
+  drop(page) { this.low.delete(page); if (this.page !== page) return; this.job?.abort(); this.hi = null; this.makeLow(page); if (page.turn) this.fit(null, { ms: 0 }); }
 
   changed() {
     if (!this.raf) this.raf = requestAnimationFrame(now => { this.raf = 0; if (this.anim) this.tick(now); this.draw(); this.cb.onView?.(this.t); });

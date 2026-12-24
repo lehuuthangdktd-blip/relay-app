@@ -2,6 +2,7 @@
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.min.mjs';
 import { extractPdfPage } from '../core/pdf.js';
 import { decodeDxf, parseDxf } from '../core/dxf.js';
+import { turnRaw } from '../core/flat.js';
 import { paintRaw } from './paint.js';
 import { SAMPLE_NAME, sampleSheets } from './sample.js';
 import PDF_WORKER from 'embed:pdf-worker';
@@ -31,8 +32,29 @@ export function hashOf(list) {
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36) + '-' + list.reduce((s, x) => s + x.length, 0).toString(36);
 }
 
-/** Phép xoay trang scan quanh tâm để nét vẽ nằm ngang, thẳng đứng. page.rot tính bằng độ, do bước nhận dạng ảnh đặt. */
-function turn(p, t) { const a = -p.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), X = p.w / 2 * t.s + t.x, Y = p.h / 2 * t.s + t.y; return [c, s, -s, c, X - c * X + s * Y, Y - s * X - c * Y]; }
+/**
+ * Một trang bản vẽ. Trang có thể được xoay từng góc 90 độ (turn: số lần xoay theo chiều kim đồng hồ), chỉnh nghiêng (rot, độ)
+ * hoặc thay bằng ảnh đã nắn phẳng (flat). w0, h0 là cỡ gốc; w, h là cỡ đang hiển thị, nét và chữ nhận dạng được theo cỡ này.
+ */
+const sheet = (w0, h0, o) => Object.assign({ w0, h0, turn: 0, rot: 0, flat: null, get w() { return this.turn & 1 ? h0 : w0; }, get h() { return this.turn & 1 ? w0 : h0; } }, o);
+
+/** Ma trận canvas đưa trang gốc (đã phóng t.s lần) ra màn hình: chỉnh nghiêng quanh tâm rồi xoay góc vuông. */
+function place(p, t) {
+  const a = -p.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), W = p.w0 * t.s, H = p.h0 * t.s, e = (W - c * W + s * H) / 2, f = (H - s * W - c * H) / 2;
+  const [A, B, C, D, E, F] = [[1, 0, 0, 1, 0, 0], [0, 1, -1, 0, H, 0], [-1, 0, 0, -1, W, H], [0, -1, 1, 0, 0, W]][p.turn];
+  return [A * c + C * s, B * c + D * s, C * c - A * s, D * c - B * s, A * e + C * f + E + t.x, B * e + D * f + F + t.y];
+}
+
+/** Ảnh chỉ được giải nén khi cần vẽ và chỉ giữ vài ảnh gần nhất: mười ảnh chụp 12 triệu điểm chiếm gần 500 MB nếu giữ hết. */
+const warm = new Map(), KEEP = Math.min(screen.width, screen.height) < 700 ? 3 : 6;
+function bitmap(blob) {
+  let b = warm.get(blob); warm.delete(blob);
+  if (!b) { b = createImageBitmap(blob, { imageOrientation: 'from-image' }); b.catch(() => warm.delete(blob)); }
+  warm.set(blob, b); while (warm.size > KEEP) cool(warm.keys().next().value);
+  return b;
+}
+function cool(k) { const b = warm.get(k); warm.delete(k); b?.then(z => z.close(), () => {}); }
+async function paintBitmap(ctx, p, t, blob, k = 1) { const b = await bitmap(blob); ctx.save(); ctx.setTransform(...place(p, t)); ctx.scale(t.s / k, t.s / k); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(b, 0, 0); ctx.restore(); }
 
 /** files: [{ name, bytes }]. Trả về { id, name, files, pages, close }. */
 export async function openFiles(files, { askPassword } = {}) {
@@ -48,7 +70,7 @@ export async function openFiles(files, { askPassword } = {}) {
     else await openImage(f, label, pages);
   }
   if (!pages.length) throw new FileError('File không có trang nào.');
-  return { id: hashOf(files.map(f => f.bytes)), name: many ? `${files[0].name} và ${files.length - 1} file khác` : files[0].name, files, pages, close: () => closers.forEach(c => c()) };
+  return { id: hashOf(files.map(f => f.bytes)), name: many ? `${files[0].name} và ${files.length - 1} file khác` : files[0].name, files, pages, close: () => { closers.forEach(c => c()); [...warm.keys()].forEach(cool); } };
 }
 
 async function openPdf(f, label, pages, closers, askPassword) {
@@ -64,14 +86,15 @@ async function openPdf(f, label, pages, closers, askPassword) {
   const oc = await pdf.getOptionalContentConfig().catch(() => null);
   for (let i = 1; i <= pdf.numPages; i++) {
     const pg = await pdf.getPage(i), vp = pg.getViewport({ scale: 1 });
-    pages.push({
-      kind: 'pdf', w: vp.width, h: vp.height, label,
+    pages.push(sheet(vp.width, vp.height, {
+      kind: 'pdf', label,
       async paint(ctx, t, signal) {
-        const r = pg.render({ canvasContext: ctx, canvas: ctx.canvas, viewport: pg.getViewport({ scale: t.s, offsetX: t.x, offsetY: t.y }), transform: this.rot ? turn(this, t) : undefined, optionalContentConfigPromise: Promise.resolve(oc) });
+        if (this.flat) return paintBitmap(ctx, this, t, this.flat.blob, this.flat.k);
+        const plain = !this.rot && !this.turn, r = pg.render({ canvasContext: ctx, canvas: ctx.canvas, viewport: pg.getViewport(plain ? { scale: t.s, offsetX: t.x, offsetY: t.y } : { scale: t.s }), transform: plain ? undefined : place(this, t), optionalContentConfigPromise: Promise.resolve(oc) });
         signal?.addEventListener('abort', () => r.cancel()); await r.promise;
       },
-      async read() { const raw = await extractPdfPage(pdfjs, pg, oc); return raw; },
-    });
+      read: () => extractPdfPage(pdfjs, pg, oc),
+    }));
   }
 }
 
@@ -81,16 +104,20 @@ function openDxf(f, label, pages) {
   if (!sheets.length) throw new FileError('File DXF không có nét vẽ nào trong không gian model hoặc layout.');
   for (const raw of sheets) pages.push(rawPage(raw, label, 'dxf'));
 }
-const rawPage = (raw, label, kind) => ({ kind, w: raw.w, h: raw.h, label: [label, raw.label].filter(Boolean).join(', '), async paint(ctx, t) { paintRaw(ctx, raw, t); }, async read() { return raw; } });
+function rawPage(raw, label, kind) {
+  const at = [raw]; // bản đã xoay, giữ lại để khỏi tính lại mỗi lần vẽ
+  return sheet(raw.w, raw.h, { kind, label: [label, raw.label].filter(Boolean).join(', '), async paint(ctx, t) { paintRaw(ctx, (at[this.turn] ||= turnRaw(raw, this.turn)), t); }, read: async () => raw });
+}
 
 async function openImage(f, label, pages) {
-  let bmp;
-  try { bmp = await createImageBitmap(new Blob([f.bytes]), { imageOrientation: 'from-image' }); } catch (e) { throw new FileError(`Không mở được "${f.name}". Ứng dụng đọc được PDF, DXF và ảnh PNG, JPG.`); }
-  pages.push({
-    kind: 'image', w: bmp.width, h: bmp.height, label, scan: true,
-    async paint(ctx, t) { ctx.save(); if (this.rot) ctx.setTransform(...turn(this, t)); else ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.transform(t.s, 0, 0, t.s, t.x, t.y); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(bmp, 0, 0); ctx.restore(); },
-    async read() { return { w: bmp.width, h: bmp.height, paths: [], texts: [], imageRatio: 1 }; },
-  });
+  const blob = new Blob([f.bytes]); let b;
+  try { b = await bitmap(blob); } catch (e) { throw new FileError(`Không mở được "${f.name}". Ứng dụng đọc được PDF, DXF và ảnh PNG, JPG.`); }
+  const { width: w, height: h } = b;
+  pages.push(sheet(w, h, {
+    kind: 'image', label, scan: true,
+    paint(ctx, t) { return this.flat ? paintBitmap(ctx, this, t, this.flat.blob, this.flat.k) : paintBitmap(ctx, this, t, blob); },
+    read: async () => ({ w, h, paths: [], texts: [], imageRatio: 1 }),
+  }));
 }
 
 export function openSample() {
