@@ -6,7 +6,7 @@ import { buildModel, search, hitTest, nearestNode, describe, isLoad, contactStat
 import { trace, toText, condition, pinText, jumpText } from '../core/trace.js';
 import { key, polName } from '../core/labels.js';
 import { openFiles, openSample, FileError } from './loader.js';
-import { wantsScan, readScan } from './scan.js';
+import { wantsScan, readScan, lanes, stopScan } from './scan.js';
 import { Viewer } from './viewer.js';
 import { paintTrace, paintNets, segPoints, INK } from './paint.js';
 import { listDocs, getDoc, getFiles, putDoc, putFiles, dropDoc, dropAll, remember, recall } from './store.js';
@@ -31,24 +31,29 @@ const V = new Viewer($('stage'), {
 // ---------------------------------------------------------------- mở bản vẽ
 
 async function begin(doc, rec, q) {
-  S.doc?.close(); stopTool();
+  S.doc?.close(); stopTool(); stopScan();
   Object.assign(S, { doc, rec, ans: new Array(doc.pages.length).fill(null), M: null, edits: { ...blank(), ...(rec?.edits || {}) }, page: 0, q: q || '', hits: [], hit: null, res: null, step: null, stack: [], nets: false, mark: null, busy: true });
   $('q').value = S.q; $('clear').hidden = !S.q; V.low.clear(); V.page = null; V.setPage(doc.pages[0]); V.fit(null, { ms: 0 });
   render(); bar();
-  const n = doc.pages.length, bad = []; let t0 = performance.now();
-  for (let i = 0; i < n; i++) {
-    if (n > 2 || doc.pages[i].kind !== 'mau') progress(n > 1 ? `Đang nhận dạng trang ${i + 1} trên ${n}` : 'Đang nhận dạng bản vẽ', i / n);
+  const n = doc.pages.length, bad = [], left = new Set(doc.pages.keys()), part = new Array(n).fill(0); let t0 = performance.now(), kept = t0, done = 0;
+  const say = s => { if (n > 2 || doc.pages[0].kind !== 'mau') progress(n > 1 ? `Đang nhận dạng bản vẽ, xong ${done} trên ${n} trang` : s || 'Đang nhận dạng bản vẽ', part.reduce((a, b) => a + b, 0) / n); };
+  const one = async i => {
     try {
-      let raw = await doc.pages[i].read();
+      const page = doc.pages[i]; let raw = await page.read();
       if (S.doc !== doc) return;
-      if (wantsScan(raw, doc.pages[i])) raw = await readScan(doc.pages[i], raw, { saved: rec?.ocr?.[i], keep: v => { (S.rec.ocr ||= {})[i] = v; }, say: (s, f) => progress(n > 1 ? `Trang ${i + 1} trên ${n}: ${s}` : s, (i + (f || 0)) / n) });
+      if (wantsScan(raw, page)) raw = await readScan(page, raw, { saved: rec?.ocr?.[i], keep: v => { if (S.doc === doc) (S.rec.ocr ||= {})[i] = v; }, say: (s, f) => { part[i] = f || 0; if (S.doc === doc) say(s); } });
       if (S.doc !== doc) return;
-      if (doc.pages[i].rot) V.drop(doc.pages[i]);
+      if (page.rot) V.drop(page);
       S.ans[i] = nameEverything(analyze(normalize(raw)));
-    } catch (e) { console.error('Trang', i + 1, e); bad.push(i + 1); }
-    if (i === n - 1 || performance.now() - t0 > 1500) { rebuild(); t0 = performance.now(); if (S.q && !S.hit) go(S.q, true); await new Promise(r => setTimeout(r, 0)); }
-    if (S.doc !== doc) return;
-  }
+    } catch (e) { if (S.doc !== doc) return; console.error('Trang', i + 1, e); bad.push(i + 1); }
+    part[i] = 1; done++; say();
+    if (left.size && performance.now() - t0 > 1500) { rebuild(); t0 = performance.now(); if (S.q && !S.hit) go(S.q, true); if (t0 - kept > 15000) { kept = t0; persist(); } await new Promise(r => setTimeout(r, 0)); }
+  };
+  // trang đang xem được đọc trước, các trang còn lại theo thứ tự; bản scan đọc nhiều trang cùng lúc
+  const lane = async () => { while (left.size && S.doc === doc) { const i = left.has(S.page) ? S.page : left.values().next().value; left.delete(i); await one(i); } };
+  say(); await Promise.all(Array.from({ length: Math.min(n, lanes()) }, lane));
+  if (S.doc !== doc) return;
+  bad.sort((a, b) => a - b); stopScan();
   S.busy = false; progress(null); rebuild();
   if (S.q && !S.hit) go(S.q, true); else render();
   if (bad.length) toast(`Không nhận dạng được trang ${bad.join(', ')}. Vẫn xem được bản vẽ ở trang đó.`, 6000);
@@ -86,7 +91,7 @@ async function openList(list, rec0, q) {
   }
 }
 const takeFiles = async fl => { const l = [...(fl || [])]; if (!l.length) return; openList(await Promise.all(l.map(async f => ({ name: f.name || 'Ảnh dán.png', bytes: new Uint8Array(await f.arrayBuffer()) })))); };
-const showSample = q => begin(openSample(), { id: 'mau', edits: blank() }, q);
+const showSample = (q, edits) => begin(openSample(), { id: 'mau', edits: edits || blank() }, q);
 
 function progress(s, f) { $('load').hidden = !s; if (s) { $('load').firstElementChild.textContent = s; $('load').lastElementChild.style.width = Math.round((f || 0) * 100) + '%'; } }
 function persist() {
@@ -415,7 +420,7 @@ async function image(share) {
   const blob = await new Promise(k => c.toBlob(k, 'image/png')); if (!blob) { toast('Không tạo được ảnh, đường mạch quá dài.'); return; }
   const name = `mach-${key(S.hit.label || 'vi-tri').replace(/[^A-Z0-9]+/gi, '-').toLowerCase()}.png`;
   if (share) { try { $('toast').hidden = true; await navigator.share({ files: [new File([blob], name, { type: 'image/png' })], text: stepText() }); } catch (e) { if (e.name !== 'AbortError') toast('Không chia sẻ được. Hãy dùng Lưu ảnh.'); } return; }
-  toast((await saveFile(name, blob)) ? 'Đã lưu ảnh ' + name : 'Trang này không được phép lưu file. Hãy chụp màn hình.');
+  toast(await saveFile(name, blob, 'Đã lưu ảnh ' + name));
 }
 
 // ---------------------------------------------------------------- trình đơn
@@ -424,7 +429,7 @@ async function menu() {
   const m = $('menu'); if (!m.hidden) return closeMenu();
   const docs = await listDocs(), B = (s, f, dis) => h('button', { type: 'button', disabled: dis, onclick: () => { closeMenu(); f(); } }, s), ready = S.M && !S.busy;
   m.replaceChildren(); put(m, B('Xem các mạch đã nhận ra', () => { S.nets = true; stopTool(); render(); openSheet(false); V.fit(null); V.changed(); }, !ready), B('Sửa nhận dạng', () => { startTool(); openSheet(false); }, !ready),
-    B('Xuất phần sửa tay', async () => { const ok = await saveFile('sua-' + S.doc.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\d]+/gu, '-').slice(0, 60) + '.json', new Blob([JSON.stringify({ loai: 'nhi-thu-sua', id: S.doc.id, ten: S.doc.name, edits: S.edits }, null, 1)], { type: 'application/json' })); toast(ok ? 'Đã lưu phần sửa tay.' : 'Trang này không được phép lưu file.'); }, !countEdits()), B('Nhập phần sửa tay', () => $('fixfile').click(), !ready),
+    B('Xuất phần sửa tay', async () => { toast(await saveFile('sua-' + S.doc.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\d]+/gu, '-').slice(0, 60) + '.json', new Blob([JSON.stringify({ loai: 'nhi-thu-sua', id: S.doc.id, ten: S.doc.name, edits: S.edits }, null, 1)], { type: 'application/json' }), 'Đã lưu phần sửa tay.')); }, !countEdits()), B('Nhập phần sửa tay', () => $('fixfile').click(), !ready),
     h('hr'), B('Hướng dẫn', help), B('Bản vẽ mẫu', () => showSample('YT1')),
     docs.length > 0 && h('h2', null, 'Đã mở trên máy này'), docs.slice(0, 12).map(d => h('div', { cls: 'rec' }, h('button', { type: 'button', title: d.name, onclick: async () => { closeMenu(); const f = await getFiles(d.id); if (f) openList(f, d, d.q); else { toast('Máy này không còn giữ file, hãy mở lại.'); $('file').click(); } } }, d.name), h('button', { type: 'button', 'aria-label': 'Xóa ' + d.name + ' khỏi máy này', onclick: async e => { await dropDoc(d.id); if (S.rec?.id === d.id) S.rec = { ...S.rec, id: 'x' }; e.target.closest('.rec').remove(); } }, 'Xóa'))),
     docs.length > 0 && B('Xóa mọi bản vẽ đã lưu', async () => { if (await dialog('Xóa dữ liệu trên máy này?', h('p', null, `Xóa ${docs.length} bản vẽ và các chỉnh sửa tay đang lưu trong trình duyệt này. File gốc của bạn không bị ảnh hưởng.`), [['Hủy', null], ['Xóa', true]])) { await dropAll(); remember('last', null); if (!S.doc.sample) S.rec = null; toast('Đã xóa.'); } }));
@@ -479,10 +484,14 @@ addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])]; 
 narrow.onchange = () => { openSheet(false); render(); };
 new ResizeObserver(() => { const b = V.inset.b; inset(); if (V.inset.b !== b && V.fitted && !S.busy) V.fit(V.lastBox, { ...V.lastOpt, ms: 0 }); }).observe($('panel'));
 
-(async () => {
+// Mở lại đúng chỗ đang xem. Khi trang được xuất bản bản mới, claude.ai nạp lại trang và trả về trạng thái đã ghi ở snapshot.
+const hot = window.claude?.hot;
+hot?.snapshot(() => ({ id: S.doc?.id, q: S.q, typed: $('q').value, page: S.page, edits: S.edits }));
+async function start(was) {
   openSheet(false);
-  const last = recall('last');
-  if (last?.id && last.id !== 'mau') { const rec = await getDoc(last.id), f = rec && await getFiles(last.id); if (f) return openList(f, rec, last.q); }
-  showSample(last?.id === 'mau' && last.q ? last.q : 'YT1');
-})();
+  const last = was?.id ? was : recall('last'), rec = last?.id && last.id !== 'mau' ? await getDoc(last.id) : null, f = rec && await getFiles(last.id);
+  if (f) { if (was?.edits) rec.edits = was.edits; await openList(f, rec, last.q); } else showSample(last?.id === 'mau' && last.q ? last.q : 'YT1', last?.id === 'mau' && was?.edits);
+  if (was?.typed && was.typed !== was.q) { $('q').value = was.typed; $('clear').hidden = false; }
+}
+if (hot?.ready) hot.ready(start); else start(hot?.data);
 globalThis.nhiThu = { S, V, go, openList };

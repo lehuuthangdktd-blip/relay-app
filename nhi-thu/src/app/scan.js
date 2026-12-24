@@ -9,15 +9,22 @@ export function wantsScan(raw, page) {
   return letters(raw) < 8 && raw.paths.length > 150 ? 'chu' : false;
 }
 
-let worker = null, seq = 0; const wait = new Map();
-function ask(msg, say) {
-  if (!worker) {
-    worker = new Worker(URL.createObjectURL(new Blob([SCAN_WORKER], { type: 'text/javascript' })));
-    worker.onmessage = ({ data: d }) => { const q = wait.get(d.id); if (!q) return; if (d.say) return q.say?.(d.say, d.f); wait.delete(d.id); if (d.ok) q.ok(d.ok); else q.no(new Error(d.err)); };
-    worker.onerror = e => { for (const q of wait.values()) q.no(new Error(e.message)); wait.clear(); worker = null; };
-  }
-  return new Promise((ok, no) => { const id = ++seq; wait.set(id, { ok, no, say }); worker.postMessage({ id, ...msg }, [msg.g.buffer]); });
+const phone = () => Math.min(screen.width, screen.height) < 700;
+/** Số trang scan đọc cùng lúc: chừa một nhân cho giao diện, điện thoại ít bộ nhớ nên tối đa hai trang. */
+export const lanes = () => Math.max(1, Math.min(phone() ? 2 : 4, (navigator.hardwareConcurrency || 2) - 1));
+let pool = [], seq = 0;
+function hire() {
+  const w = { t: new Worker(URL.createObjectURL(new Blob([SCAN_WORKER], { type: 'text/javascript' }))), wait: new Map() };
+  w.t.onmessage = ({ data: d }) => { const q = w.wait.get(d.id); if (!q) return; if (d.say) return q.say?.(d.say, d.f); w.wait.delete(d.id); if (d.ok) q.ok(d.ok); else q.no(new Error(d.err)); };
+  w.t.onerror = e => { for (const q of w.wait.values()) q.no(new Error(e.message || 'luồng đọc ảnh bị dừng')); w.wait.clear(); pool = pool.filter(z => z !== w); w.t.terminate(); };
+  pool.push(w); return w;
 }
+function ask(msg, say) {
+  const free = pool.reduce((a, b) => (!a || b.wait.size < a.wait.size ? b : a), null), w = free && (!free.wait.size || pool.length >= lanes()) ? free : hire();
+  return new Promise((ok, no) => { const id = ++seq; w.wait.set(id, { ok, no, say }); w.t.postMessage({ id, ...msg }, [msg.g.buffer]); });
+}
+/** Trả lại bộ nhớ khi đã đọc xong bản vẽ hoặc người dùng mở bản vẽ khác. */
+export function stopScan() { const old = pool; pool = []; for (const w of old) { w.t.terminate(); for (const q of w.wait.values()) q.no(new Error('dừng')); } }
 
 /** Vẽ trang ra ảnh xám theo từng dải ngang, để không vượt giới hạn canvas của điện thoại. */
 async function render(page, s) {
@@ -36,7 +43,7 @@ const inside = (b, t, m) => b[0] >= t[0] - m && b[1] >= t[1] - m && b[2] <= t[2]
 export async function readScan(page, raw, { saved, keep, say } = {}) {
   const how = wantsScan(raw, page); let r = saved;
   if (!r || r.how !== how) {
-    const phone = Math.min(screen.width, screen.height) < 700, cap = (phone ? 12 : 24) * 1e6, area = page.w * page.h;
+    const cap = (phone() ? 12 : 24) * 1e6, area = page.w * page.h;
     // PDF: 300 điểm ảnh mỗi inch; ảnh: giữ cỡ gốc, ảnh nhỏ thì phóng gấp đôi cho nét đủ dày
     let s = page.kind === 'pdf' ? 300 / 72 : Math.max(page.w, page.h) < 2300 ? 2 : 1; s = Math.min(s, Math.sqrt(cap / area));
     page.rot = 0; say?.('chuẩn bị ảnh', 0.02);

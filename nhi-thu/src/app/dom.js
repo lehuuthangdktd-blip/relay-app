@@ -33,11 +33,14 @@ export async function copyText(s) {
   let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; } t.remove(); return ok;
 }
 
-/** Lưu file xuống máy. Trong khung của claude.ai phải đi qua khả năng "downloads" của trang. */
-export async function saveFile(name, blob) {
+/** Lưu file xuống máy, trả về câu báo cho người dùng. Trong khung của claude.ai phải đi qua khả năng "downloads" của trang. */
+export async function saveFile(name, blob, done) {
   if (window.claude?.use) {
-    try { const d = await window.claude.use('downloads'); if (d) { await d.save({ filename: name, data: blob }); return true; } } catch (e) { return false; }
-    return false;
+    try { const d = await window.claude.use('downloads'); if (d) { await d.save({ filename: name, data: blob }); return done; } } catch (e) {
+      if (e?.code === 'declined') return 'Đã hủy lưu file.';
+      if (e?.code === 'rate_limited') return 'Đang có một yêu cầu lưu file khác. Chờ một chút rồi thử lại.';
+    }
+    return 'Trang này không được phép lưu file. Hãy chụp màn hình, hoặc dùng "Sao chép các bước".';
   }
-  const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return true;
+  const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return done;
 }

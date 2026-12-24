@@ -94,6 +94,15 @@ const T = {
     for (const s of ['#next', '#more', '#open', '#q', '#px']) { const b = await p.locator(s).boundingBox(); assert.ok(Math.min(b.width, b.height) >= 40, `${s} quá nhỏ: ${Math.round(b.width)}x${Math.round(b.height)}`); }
     return p;
   },
+  async 'bản nhúng trong claude.ai: lưu file, nạp lại trang giữ nguyên chỗ đang xem'() {
+    const p = await open(), frame = data => { const saved = []; window.__saved = saved; window.claude = { use: async n => (n === 'downloads' ? { save: async r => { if (window.__no) throw { code: 'declined' }; saved.push([r.filename, r.data.size]); return { status: 'saved' }; } } : null), hot: { data, snapshot: f => { window.__snap = f; }, ready: f => { f(data); } } }; };
+    await p.addInitScript(frame, {}); await p.reload(); await p.waitForFunction(() => globalThis.nhiThu?.S.res && !nhiThu.S.busy);
+    await p.getByRole('button', { name: 'Lưu ảnh' }).click(); await p.waitForFunction(() => window.__saved.length); const [[name, size]] = await p.evaluate(() => window.__saved); assert.equal(name, 'mach-yt1.png'); assert.ok(size > 40000);
+    await p.evaluate(() => { window.__no = true; }); await p.getByRole('button', { name: 'Lưu ảnh' }).click(); await p.waitForFunction(() => /Đã hủy/.test(document.getElementById('toast').textContent));
+    await find(p, 'X2:4'); await p.fill('#q', 'K1 tr'); const snap = JSON.parse(JSON.stringify(await p.evaluate(() => window.__snap()))); assert.equal(snap.q, 'X2:4');
+    await p.addInitScript(frame, { ...snap, edits: { ...snap.edits, tags: [{ p: 0, x: 1, y: 1, s: 'THU' }] } }); await p.reload(); await p.waitForFunction(() => globalThis.nhiThu?.S.res && !nhiThu.S.busy);
+    assert.equal(await p.evaluate(() => nhiThu.S.q), 'X2:4'); assert.equal(await p.inputValue('#q'), 'K1 tr'); assert.equal(await p.evaluate(() => nhiThu.S.edits.tags.length), 1); return p;
+  },
   async 'mở thẳng file index.html, không cần máy chủ'() {
     const p = await open({}, 'file://' + join(ROOT, 'index.html')); await load(p, 'ban-ve-mau.pdf'); await find(p, 'YT1'); assert.equal((await feeds(p)).length, 3);
     await load(p, 'ban-ve-mau-scan-to-1.jpg'); await find(p, 'YT1'); assert.equal((await feeds(p)).length, 2); return p;

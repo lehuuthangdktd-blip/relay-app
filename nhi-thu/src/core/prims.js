@@ -1,7 +1,7 @@
 // Chuẩn hóa nét vẽ thô (từ PDF, DXF, ảnh scan) thành các hình cơ bản để nhận dạng mạch.
 // Kết quả: { w, h, u, segs, arcs, circles, rects, tris, dots, texts }
 //   u = chiều cao chữ hoa điển hình, là thước đo chung để mọi ngưỡng co giãn theo tỷ lệ bản vẽ.
-import { hyp, fitCircle, boxOfPoints, median, Grid } from './geom.js';
+import { hyp, fitCircle, boxOfPoints, median, Grid, DSU } from './geom.js';
 import { fixLegacyVietnamese } from './viet.js';
 
 const HALF_PI = Math.PI / 2;
@@ -124,6 +124,29 @@ function asArc(pts, closed) {
   return { ...f, full: false, sweep };
 }
 
+/** Chấm nối, mũi tên bị xuất thành nhiều mảnh tam giác nhỏ (DXF đời cũ, một số máy in PDF): ghép lại thành một hình. */
+function joinShards(paths, u) {
+  const S = [];
+  for (const p of paths) if (p.fill && !p.stroke && p.pts.length >= 3 && p.pts.length <= 5) { const b = boxOfPoints(p.pts); if (Math.max(b[2] - b[0], b[3] - b[1]) <= 1.5 * u) S.push(p); }
+  if (S.length < 3) return paths;
+  const at = new Map(), ds = new DSU(S.length), q = 0.02 * u;
+  S.forEach((p, i) => { for (const [x, y] of p.pts) { const k = `${Math.round(x / q)},${Math.round(y / q)}`; if (at.has(k)) ds.union(at.get(k), i); else at.set(k, i); } });
+  const G = new Map(); S.forEach((p, i) => { const r = ds.find(i); if (!G.has(r)) G.set(r, []); G.get(r).push(p); });
+  const area = P => { let a = 0; for (let i = 0; i < P.length; i++) { const [x0, y0] = P[i], [x1, y1] = P[(i + 1) % P.length]; a += x0 * y1 - x1 * y0; } return Math.abs(a) / 2; };
+  const drop = new Set(), add = [];
+  for (const g of G.values()) {
+    if (g.length < 3) continue;
+    const H = hull(g.flatMap(p => p.pts)), b = boxOfPoints(H), A = area(H); if (Math.max(b[2] - b[0], b[3] - b[1]) > 2.6 * u || !A) continue;
+    const sum = g.reduce((z, p) => z + area(p.pts), 0); if (Math.abs(sum / A - 1) > 0.15) continue; // các mảnh phải lấp kín hình bao
+    g.forEach(p => drop.add(p)); add.push({ ...g[0], pts: H, closed: true, curve: H.length > 6 });
+  }
+  return add.length ? [...paths.filter(p => !drop.has(p)), ...add] : paths;
+}
+function hull(P) {
+  const S = [...P].sort((a, b) => a[0] - b[0] || a[1] - b[1]), side = L => { const h = []; for (const p of L) { while (h.length > 1) { const a = h[h.length - 2], b = h[h.length - 1]; if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 1e-9) break; h.pop(); } h.push(p); } h.pop(); return h; };
+  return [...side(S), ...side(S.reverse())];
+}
+
 export function normalize(raw) {
   const texts = prepTexts(raw.texts || []);
   const u = unitOf(texts, raw);
@@ -143,7 +166,7 @@ export function normalize(raw) {
     else circles.push({ cx: f.cx, cy: f.cy, r: f.r, fill: !!p.fill, dash: !!p.dash });
   };
 
-  for (const p of raw.paths || []) {
+  for (const p of joinShards(raw.paths || [], u)) {
     let pts = p.pts;
     if (!pts.length) continue;
     const bb = boxOfPoints(pts), bw = bb[2] - bb[0], bh = bb[3] - bb[1];

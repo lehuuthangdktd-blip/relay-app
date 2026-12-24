@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fromSample, fromDxf, fromPdf, model, run, line, find } from './chung.mjs';
+import { dxfR12, dxfLayouts } from './dxf-kieu.mjs';
+import { parseDxf } from '../src/core/dxf.js';
 import { search, hitTest } from '../src/core/model.js';
 import { condition, toText } from '../src/core/trace.js';
 
@@ -85,4 +87,10 @@ test('cùng số dây ở hai chỗ thì nối, nhưng +110VDC với -110VDC và
   assert.equal(same.filter(l => /^[A-Z]$/i.test(l.label)).length, 0);
   assert.equal(find(M, '+110VDC').label, '+110VDC'); assert.equal(find(M, '-110VDC').label, '-110VDC');
   assert.deepEqual([...new Set(search(M, '110VDC').filter(o => o.kind === 'net').map(o => o.label))].sort(), ['+110VDC', '-110VDC']);
+});
+
+for (const [name, make] of [['R12, tờ vẽ là khối chèn tỷ lệ 2, chấm nối bị tách mảnh', dxfR12], ['mỗi tờ một layout', dxfLayouts]]) test(`DXF ${name}: vẫn đủ nhánh và đúng thứ tự tờ`, () => {
+  const sheets = parseDxf(make(fromSample())); assert.equal(sheets.length, 3);
+  if (make === dxfLayouts) assert.deepEqual(sheets.map(r => r.label), ['Tờ 1', 'Tờ 2', 'Tờ 3']);
+  const M = model(sheets); assert.deepEqual(run(M, 'YT1').feed.map(line).sort(), [...CAT].sort()); assert.deepEqual(run(M, 'YC').feed.map(line).sort(), [...DONG].sort());
 });

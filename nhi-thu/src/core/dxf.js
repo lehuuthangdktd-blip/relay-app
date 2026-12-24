@@ -18,7 +18,7 @@ export function decodeDxf(buf) {
 export function parseDxf(text) {
   const L = text.split(/\r\n|\n|\r/), n = L.length;
   let i = 0;
-  const layers = new Map(), blocks = new Map(), styles = new Map(), model = [], paper = [];
+  const layers = new Map(), blocks = new Map(), styles = new Map(), records = new Map(), layouts = [], model = [], paper = [];
   const num = s => parseFloat(s) || 0;
   // đọc một thực thể: từ mã 0 đến mã 0 kế tiếp
   const readEnt = () => {
@@ -51,6 +51,7 @@ export function parseDxf(text) {
       while (i < n - 1 && L[i + 1].trim() !== 'ENDSEC') {
         const e = readEnt();
         if (e.type === 'LAYER') { const fl = parseInt(get(e, 70, '0'), 10), col = parseInt(get(e, 62, '7'), 10); layers.set(get(e, 2, '').toUpperCase(), { off: (fl & 1) === 1 || col < 0, dash: DASH.test(get(e, 6, '')) }); }
+        else if (e.type === 'BLOCK_RECORD') records.set(get(e, 5, '').trim(), get(e, 2, '').toUpperCase());
         else if (e.type === 'STYLE') styles.set(get(e, 2, '').toUpperCase(), { font: (get(e, 3, '') + ' ' + get(e, 1000, '')).toLowerCase(), wf: num(get(e, 41, '1')) || 1 });
       }
     } else if (name === 'BLOCKS') {
@@ -65,18 +66,29 @@ export function parseDxf(text) {
       const list = [];
       while (i < n - 1 && L[i + 1].trim() !== 'ENDSEC') list.push(readEnt());
       for (const e of group(list)) (get(e, 67, '0').trim() === '1' ? paper : model).push(e);
+    } else if (name === 'OBJECTS') {
+      while (i < n - 1 && L[i + 1].trim() !== 'ENDSEC') {
+        const e = readEnt(); if (e.type !== 'LAYOUT') continue;
+        const k = e.v.findIndex((v, j) => e.c[j] === 100 && v.trim() === 'AcDbLayout'), at = c => { const j = e.c.indexOf(c, k + 1); return j < 0 ? '' : e.v[j].trim(); };
+        layouts.push({ name: at(1), order: num(at(71)), rec: at(330) });
+      }
     } else while (i < n - 1 && L[i + 1].trim() !== 'ENDSEC') { i += 2; skipTo(); }
     i += 2; skipTo();
   }
-  for (const [k, b] of blocks) if (/^\*PAPER_SPACE\d*$/.test(k) && b.ents.length > paper.length) paper.push(...b.ents);
+  // mỗi layout là một tờ riêng; layout đang mở nằm trong mục ENTITIES, các layout khác nằm trong khối *PAPER_SPACE0, 1...
+  const papers = [...blocks].filter(([k]) => /^\*PAPER_SPACE\d*$/.test(k)).map(([k, b]) => { const y = layouts.find(z => records.get(z.rec) === k); return { ents: b.ents, name: y?.name || '', order: y?.order ?? 99 }; });
+  if (paper.length) { const y = layouts.find(z => records.get(z.rec) === '*PAPER_SPACE'), own = papers.find(z => z.ents.length === 0 && (!y || z.name === y.name)); if (own) own.ents = paper; else papers.push({ ents: paper, name: y?.name || '', order: y?.order ?? 0 }); }
+  papers.sort((a, b) => a.order - b.order);
 
   const D = { layers, blocks, styles, get, num };
   const sheets = [];
-  for (const [space, list] of [['model', model], ['paper', paper]]) {
-    const out = { paths: [], texts: [] };
-    for (const e of list) emit(D, e, [1, 0, 0, 1, 0, 0], out, { layer: '0', dash: false }, 0);
-    if (out.paths.length + out.texts.length < (space === 'paper' && sheets.length ? 30 : 1)) continue;
-    sheets.push(...splitSheets(out));
+  for (const { ents, name } of [{ ents: model, name: '' }, ...papers]) {
+    const out = { paths: [], texts: [] }, isPaper = ents !== model;
+    for (const e of ents) emit(D, e, [1, 0, 0, 1, 0, 0], out, { layer: '0', dash: false }, 0);
+    if (!out.paths.length && !out.texts.length) continue;
+    // layout chỉ có khung tên và cửa sổ nhìn vào model: mạch đã nằm ở các tờ của model
+    if (isPaper && sheets.length && (out.paths.length + out.texts.length < 30 || (ents.some(e => e.type === 'VIEWPORT' && num(get(e, 69, '0')) !== 1) && out.texts.length < 60))) continue;
+    for (const r of splitSheets(out)) sheets.push(isPaper && name ? { ...r, label: name } : r);
   }
   return sheets;
 }

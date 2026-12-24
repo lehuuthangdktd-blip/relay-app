@@ -19,19 +19,21 @@ export function findTextLines(b0, w, h) {
   // vòng tròn có dây nối vào là cực đấu dây, không phải chữ O hay số 0: xóa cả vòng lẫn mẩu dây ngắn dính theo
   for (const c of findCircles(b0, w, h, u0, sw)) {
     if (c.r > 1.6 * u0) continue;
-    const len = (dx, dy) => { let n = 0; for (let k = Math.ceil(c.r + 0.8 * sw); k < c.r + 4 * u0; k++) { const x = Math.floor(c.x + dx * k), y = Math.floor(c.y + dy * k); let on = false; for (const o of [0, -1, 1]) { const X = x + (dx ? 0 : o), Y = y + (dx ? o : 0); if (X >= 0 && Y >= 0 && X < w && Y < h && b0[Y * w + X]) { on = true; break; } } if (!on) break; n++; } return n; };
+    // dây phải dính liền vào vòng; chữ đứng cạnh chữ Q, O luôn hở một khe nhỏ
+    const len = (dx, dy) => { let n = 0; for (let k = Math.ceil(c.r); k < c.r + 4 * u0; k++) { const x = Math.floor(c.x + dx * k), y = Math.floor(c.y + dy * k); let on = false; for (const o of [0, -1, 1]) { const X = x + (dx ? 0 : o), Y = y + (dx ? o : 0); if (X >= 0 && Y >= 0 && X < w && Y < h && b0[Y * w + X]) { on = true; break; } } if (!on) break; if (k >= c.r + 0.8 * sw) n++; } return n; };
     const ways = [[0, -1], [0, 1], [-1, 0], [1, 0]].map(([dx, dy]) => [dx, dy, len(dx, dy)]).filter(q => q[2] >= 0.45 * u0); if (!ways.length) continue;
     const R = c.r + 0.9 * sw + 1, wipe = (X0, Y0, X1, Y1, f) => { for (let y = Math.max(0, Math.floor(Y0)); y <= Math.min(h - 1, Y1); y++) for (let x = Math.max(0, Math.floor(X0)); x <= Math.min(w - 1, X1); x++) if (!f || f(x + 0.5, y + 0.5)) b[y * w + x] = 0; };
     wipe(c.x - R, c.y - R, c.x + R, c.y + R, (x, y) => Math.hypot(x - c.x, y - c.y) <= R);
     for (const [dx, dy, n] of ways) { const t = 0.7 * sw + 1, e = c.r + n + sw; wipe(Math.min(c.x, c.x + dx * e) - (dx ? 0 : t), Math.min(c.y, c.y + dy * e) - (dy ? 0 : t), Math.max(c.x, c.x + dx * e) + (dx ? 0 : t), Math.max(c.y, c.y + dy * e) + (dy ? 0 : t)); }
   }
   const { lab, comps } = components(b, w, h, 1, true);
-  const big = [], small = [];
+  const big = [], small = [], tiny = []; // tiny: đốm rất nhỏ, chỉ dùng khi ghép được thành dấu hai chấm
   for (const c of comps) {
     if (!c) continue;
     const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1, S = Math.max(bw, bh), fill = c.n / (bw * bh);
     c.w = bw; c.h = bh; c.cx = (c.x0 + c.x1 + 1) / 2; c.cy = (c.y0 + c.y1 + 1) / 2;
-    if (c.n < 0.25 * sw * sw || S > 2.6 * u0) continue;
+    if (S > 2.6 * u0) continue;
+    if (c.n < 0.25 * sw * sw) { if (c.n >= 3 && S >= 2) tiny.push(c); continue; }
     c.bar = fill > 0.8 && Math.min(bw, bh) <= 1.8 * sw + 1 && S > 1.5 * Math.min(bw, bh); // nét thẳng: gạch nối, chữ I, số 1 không chân, hoặc một nét đứt
     if (S < Math.max(7, 0.36 * u0) || (c.bar && S < 0.58 * u0)) { small.push(c); continue; } // dấu chấm, hai chấm, gạch nối, dấu tiếng Việt
     if (S > 1.9 * u0 || solid(b0, b, w, h, c, Math.max(1.6 * sw + 1, Math.min(2.3 * sw + 1, 0.36 * S)))) continue; // quá lớn, hoặc là mảng đặc: chấm nối, mũi tên, đèn tô đen
@@ -59,7 +61,10 @@ export function findTextLines(b0, w, h) {
     return g.values();
   };
   // chữ số và phần lớn chữ cái cao hơn rộng, nên hình dạng cho biết chuỗi nằm ngang hay dựng đứng
-  const fits = (g, up) => { const L = c => (up ? c.w : c.h), T = c => (up ? c.h : c.w), m = Math.max(...g.map(L)); let good = 0, bad = 0; for (const c of g) { if (L(c) >= 1.05 * T(c)) good++; else if (T(c) > 1.25 * L(c) && L(c) < 0.85 * m) bad++; } return good > 0 && bad <= 0.34 * g.length; };
+  const fits = (g, up) => { const L = c => (up ? c.w : c.h), T = c => (up ? c.h : c.w), m = Math.max(...g.map(L)); let good = 0, bad = 0; for (const c of g) { if (L(c) >= 1.05 * T(c)) good++; else if (T(c) > 1.25 * L(c) && L(c) < 0.85 * m) bad++; }
+    // các chữ dính nhau từng cặp ("CV" "L2") đều rộng hơn cao, nhưng cùng chiều cao và thẳng hàng
+    if (!good && !bad) { const a0 = g.map(c => (up ? c.x0 : c.y0)), a1 = g.map(c => (up ? c.x1 : c.y1)), e = 0.15 * m + 1; return Math.max(...a0) - Math.min(...a0) <= e && Math.max(...a1) - Math.min(...a1) <= e; }
+    return good > 0 && bad <= 0.34 * g.length; };
   const split = (gs, up) => [...gs].flatMap(g => (g.length > 1 && !fits(g, up) ? g.map(c => [c]) : [g]));
   const H = split(link(false), false), V = split(link(true), true).filter(g => g.length > 1), inV = new Map(); V.forEach(g => g.forEach(c => inV.set(c.id, g)));
   const lines = [], used = new Set();
@@ -90,6 +95,16 @@ export function findTextLines(b0, w, h) {
       const s = g + (cy < t ? t - cy : cy > d ? cy - d : 0); if (s < bd) { bd = s; best = l; }
     }
     if (best) { (best.add ||= []).push(c); }
+  }
+  // dấu hai chấm: hai chấm thẳng hàng theo chiều ngang chữ, chấm nhỏ hơn hay bị coi là nhiễu
+  if (tiny.length < 4000) {
+    const tg = new Map(); for (const c of tiny) { const k = `${Math.floor(c.cx / cell)},${Math.floor(c.cy / cell)}`; if (!tg.has(k)) tg.set(k, []); tg.get(k).push(c); }
+    for (const l of out) {
+      const [x0, y0, x1, y1] = l.box, H1 = l.cap, near = []; for (let X = Math.floor(x0 / cell); X <= Math.floor(x1 / cell); X++) for (let Y = Math.floor(y0 / cell); Y <= Math.floor(y1 / cell); Y++) for (const c of tg.get(`${X},${Y}`) || []) if (c.cx > x0 && c.cx < x1 && c.cy > y0 && c.cy < y1) near.push(c);
+      if (!near.length || near.length > 12) continue;
+      const al = c => (l.up ? c.cy : c.cx), ac = c => (l.up ? c.cx : c.cy), dots = [...(l.add || []).filter(c => !c.bar || Math.max(c.w, c.h) < 0.3 * H1), ...near];
+      for (const c of near) if (dots.some(d => d !== c && Math.abs(al(d) - al(c)) <= 0.12 * H1 + 0.5 && Math.abs(ac(d) - ac(c)) > 0.25 * H1 && Math.abs(ac(d) - ac(c)) < 0.8 * H1)) (l.add ||= []).push(c);
+    }
   }
   for (const l of out) for (const c of l.add || []) { l.ids.add(c.id); l.box = [Math.min(l.box[0], c.x0), Math.min(l.box[1], c.y0), Math.max(l.box[2], c.x1 + 1), Math.max(l.box[3], c.y1 + 1)]; }
   const hs = out.filter(l => l.n > 1).map(l => l.cap).sort((p, q) => p - q);
@@ -145,12 +160,14 @@ function parts(s) { const m = s.match(/[A-Z]+\d*[.:]\d+|\S+/g) || []; return m.l
  */
 export function readTexts(g, F, w, h, read, say) {
   const L = F.lines, out = [], ups = []; let n = 0;
-  const go = (l, down) => { const r = read(cropLine(g, F.lab, w, h, l, down)); return { s: fixText(r.s), c: r.c }; };
+  // miss: số ký tự bị bỏ sót so với số nét chữ rời đếm được. 406 đọc ngược thành "90" vì số 4 lộn ngược không ra chữ nào.
+  const go = (l, down) => { const r = read(cropLine(g, F.lab, w, h, l, down)); return { s: fixText(r.s), c: r.c, miss: Math.max(0, l.n - r.s.replace(/[^\p{L}\d]/gu, '').length) }; };
   for (const l of L) { if (l.up) ups.push({ l, a: go(l, false), b: go(l, true) }); else out.push({ l, ...go(l, false) }); if (++n % 20 === 0) say?.(n / L.length); }
   // chữ dựng đứng: xem cả trang nghiêng về hướng nào, vì 16 xoay ngược vẫn đọc được thành 91
-  let up = 0, dn = 0; for (const { a, b } of ups) if (Math.abs(a.c - b.c) >= 40 && Math.max(a.c, b.c) >= 75 && (a.c > b.c ? a.s : b.s).length > 1) a.c > b.c ? up++ : dn++;
+  const pt = r => r.c - 25 * r.miss; let up = 0, dn = 0;
+  for (const { a, b } of ups) if (Math.abs(pt(a) - pt(b)) >= 40 && Math.max(pt(a), pt(b)) >= 75 && (pt(a) > pt(b) ? a.s : b.s).length > 1) pt(a) > pt(b) ? up++ : dn++;
   const force = up + dn > 2 ? (dn < 0.15 * (up + dn) ? false : up < 0.15 * (up + dn) ? true : null) : up ? false : null;
-  for (const { l, a, b } of ups) { const down = force ?? b.c > a.c + 4; out.push({ l, down, ...(down ? b : a) }); }
+  for (const { l, a, b } of ups) { const x = force ? b : a, y = force ? a : b, other = x.miss && !y.miss && y.c >= 80; const down = force === null || other ? pt(b) > pt(a) + 4 : force; out.push({ l, down, ...(down ? b : a) }); }
   const res = [];
   for (const { l, s, c, down } of out) {
     if (!/[A-Za-z0-9]/.test(s) || c < (s.length === 1 ? (/\d/.test(s) ? 55 : 88) : l.doubt ? 55 : 30)) continue;

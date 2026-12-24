@@ -81,7 +81,7 @@ function openDxf(f, label, pages) {
   if (!sheets.length) throw new FileError('File DXF không có nét vẽ nào trong không gian model hoặc layout.');
   for (const raw of sheets) pages.push(rawPage(raw, label, 'dxf'));
 }
-const rawPage = (raw, label, kind) => ({ kind, w: raw.w, h: raw.h, label, async paint(ctx, t) { paintRaw(ctx, raw, t); }, async read() { return raw; } });
+const rawPage = (raw, label, kind) => ({ kind, w: raw.w, h: raw.h, label: [label, raw.label].filter(Boolean).join(', '), async paint(ctx, t) { paintRaw(ctx, raw, t); }, async read() { return raw; } });
 
 async function openImage(f, label, pages) {
   let bmp;
