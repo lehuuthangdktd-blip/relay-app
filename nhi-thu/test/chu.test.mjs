@@ -15,7 +15,7 @@ test('nhận ra cực nguồn theo các cách ghi thường gặp', () => {
 test('phân biệt tên thiết bị với thông số', () => {
   for (const s of ['52a', '52b', '89a', '86a']) assert.equal(!!isRating(s), false, s);
   for (const s of ['1KA', '2KM']) assert.equal(!!isRating(s), false, s);
-  for (const s of ['10A', '2.5mm2', '22kV', '0.5A', '25kA', '50MWp']) assert.equal(!!isRating(s), true, s);
+  for (const s of ['10A', '2.5mm2', '22kV', '0.5A', '25kA', '40MVA']) assert.equal(!!isRating(s), true, s);
   for (const s of ['86', '52', '50/51', '27']) assert.equal(!!looksAnsi(s), true, s);
   for (const s of ['YT1', '43LR', 'QF1', '1QF', 'KA12', '-K1']) assert.equal(!!looksTag(s), true, s);
   assert.equal(key('x1:7'), key('X1.7'));

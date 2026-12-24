@@ -4,12 +4,12 @@ import { analyze } from '../core/analyze.js';
 import { nameEverything, gridOf } from '../core/naming.js';
 import { buildModel, search, hitTest, nearestNode, describe, isLoad, contactState } from '../core/model.js';
 import { trace, toText, condition, pinText, jumpText } from '../core/trace.js';
-import { key, polName } from '../core/labels.js';
+import { key, polName, wireName } from '../core/labels.js';
 import { turnRaw, turnPoint, uprightTurn } from '../core/flat.js';
 import { openFiles, openSample, FileError } from './loader.js';
 import { wantsScan, readScan, lanes, stopScan } from './scan.js';
 import { Viewer } from './viewer.js';
-import { paintTrace, paintNets, segPoints, INK } from './paint.js';
+import { paintTrace, paintNets, paintSpot, segPoints, INK } from './paint.js';
 import { listDocs, getDoc, getFiles, putDoc, putFiles, dropDoc, dropAll, remember, recall } from './store.js';
 import { $, h, put, toast, dialog, copyText, saveFile } from './dom.js';
 
@@ -22,8 +22,8 @@ const V = new Viewer($('stage'), {
   overlay(c, t) {
     if (!S.M) return;
     if (S.nets || S.tool) paintNets(c, t, S.page, S.M);
-    else if (S.res) { const cur = path(); paintTrace(c, t, S.page, { M: S.M, main: S.side === 'feed' ? cur : null, back: S.side === 'back' ? cur : null, others: S.side === 'feed' ? S.res.feed.filter((_, i) => i !== S.k) : [], step: S.step && { path: cur, s: S.step }, font: getComputedStyle(document.body).fontFamily }); }
-    else if (S.mark && S.mark.p === S.page) { const b = S.mark.box || [S.mark.x, S.mark.y, S.mark.x, S.mark.y], m = 10; c.strokeStyle = INK.warn; c.lineWidth = 5; c.strokeRect(b[0] * t.s + t.x - m, b[1] * t.s + t.y - m, (b[2] - b[0]) * t.s + 2 * m, (b[3] - b[1]) * t.s + 2 * m); }
+    else if (S.res && path()) { const cur = path(); paintTrace(c, t, S.page, { M: S.M, main: S.side === 'feed' ? cur : null, back: S.side === 'back' ? cur : null, others: S.side === 'feed' ? S.res.feed.filter((_, i) => i !== S.k) : [], step: S.step && { path: cur, s: S.step }, font: getComputedStyle(document.body).fontFamily }); }
+    else if (S.mark || S.hit) { const x = S.mark || S.hit; if (x.kind !== 'page') paintSpot(c, t, S.page, S.M, x); }
     if (S.pick1 && S.pick1.p === S.page) { c.beginPath(); c.arc(S.pick1.x * t.s + t.x, S.pick1.y * t.s + t.y, 11, 0, 7); c.lineWidth = 5; c.strokeStyle = INK.warn; c.stroke(); }
   },
   onTap: (x, y) => tap(x, y),
@@ -152,7 +152,7 @@ function pick(x, { fresh = false, keepHits = false } = {}) {
   if (fresh) S.stack.length = 0; else if (!keepHits) S.hits = [];
   if (fresh && !keepHits) S.all = false;
   Object.assign(S, { hit: x, miss: null, res: null, step: null, k: 0, side: 'feed', mark: null, nets: false });
-  if (x.kind === 'text') { const z = hitTest(S.M, x.p, x.x, x.y, 2.2); if (z) S.hit = fill({ ...z, from: x.label }); }
+  if (x.kind === 'text') { const z = hitTest(S.M, x.p, x.x, x.y, 2.2); if (z) { const f = fill(z); S.hit = !f.label || key(f.label) === key(x.label) ? { ...f, label: x.label } : { ...f, label: x.label, what: `chữ cạnh ${f.kind === 'el' ? f.what : 'dây'} ${f.label}` }; } }
   if (S.hit.el != null) { const b = S.M.els[S.hit.el].box; S.hit.cx = (b[0] + b[2]) / 2; S.hit.cy = (b[1] + b[3]) / 2; }
   retrace(); render(); overview(); persist();
 }
@@ -160,7 +160,7 @@ function pick(x, { fresh = false, keepHits = false } = {}) {
 function fill(z) {
   const M = S.M, at = gridOf(M.pages[z.p].grid, z.x, z.y);
   if (z.kind === 'el') { const e = M.els[z.el]; return { ...z, at, label: e.full || e.tag || '', what: describe(e) + (e.type === 'contact' && contactState(e.kind) ? ' ' + contactState(e.kind) : '') }; }
-  const l = M.nets[z.net].labels; return { ...z, at, label: l[0] || '', what: l.length ? 'số dây' : 'dây không ghi số' };
+  const l = M.nets[z.net].labels.find(wireName); return { ...z, at, label: l || '', what: l ? 'số dây' : 'dây không ghi số' };
 }
 
 function retrace() {
@@ -361,7 +361,7 @@ async function groupsDialog() {
 
 function noSource(R) {
   const ends = (R.ends || []).slice(0, 12);
-  return h('div', { cls: 'note warn' }, h('p', null, h('b', null, 'Chưa lần ra nguồn. '), ends.length ? 'Trong mạch này có các đầu dây sau. Chọn đầu dây là nguồn để dò tiếp.' : 'Dây ở đây không nối tới cực nguồn nào. Có thể nét vẽ bị đứt, hãy xem lại bằng mục "Xem các mạch đã nhận ra".'),
+  return h('div', { cls: 'note warn' }, h('p', null, h('b', null, 'Chưa lần ra nguồn. '), ends.length ? 'Dây nối thẳng với vị trí này được tô vàng. Trong mạch có các đầu dây sau, chọn đầu dây là nguồn để dò tiếp.' : 'Dây nối thẳng với vị trí này (tô vàng) không tới cực nguồn nào. Có thể nét vẽ bị đứt, hãy xem lại bằng mục "Xem các mạch đã nhận ra".'),
     ends.length > 0 && h('div', { cls: 'chips', style: 'margin-top:10px' }, ends.map(o => h('button', { type: 'button', onclick: () => { S.mark = o; showPage(o.p); const u = S.M.pages[o.p].u; V.fit([o.x - 24 * u, o.y - 14 * u, o.x + 24 * u, o.y + 14 * u]); askSource(o.p, o.x, o.y, o.s); } }, o.s || 'Đầu dây hở', h('small', null, where(o))))));
 }
 

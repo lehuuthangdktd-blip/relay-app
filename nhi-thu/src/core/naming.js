@@ -1,6 +1,6 @@
 // Gán chữ trên bản vẽ vào đúng đối tượng: tên phần tử, số chân, tên cực đấu dây, số dây, nhãn nguồn, tham chiếu trang.
 import { Grid, DSU, distPointBox, distPointSeg, distBoxBox, hyp } from './geom.js';
-import { norm, key, sourceOf, refOf, looksPin, looksTag, looksWire, looksAnsi, kindByTag, isResistor, isCoilName } from './labels.js';
+import { norm, key, sourceOf, refOf, looksPin, looksTag, looksWire, wireName, isMeasure, looksAnsi, kindByTag, isResistor, isCoilName } from './labels.js';
 
 const STRIP = /^[-=+]*(?:X[A-Z]{0,3}|TB[A-Z]?|TD|JX|[A-Z]?UD|[A-Z]?CD|[A-Z]?ID|[A-Z]?QD|[A-Z]?YD|[A-Z]?KD|[A-Z]?ZD|[A-Z]?PD|[A-Z]?BD|XT|TER)\d{0,3}[A-Z]?\d{0,2}$/i;
 
@@ -45,7 +45,7 @@ export function nameEverything(an) {
   an.xrefs = []; an.sources = [];
   const endPairs = [];
   texts.forEach((t, i) => {
-    if (t.use || (!t.ref && !t.src && (!looksWire(t.s) || /^\d{1,2}$/.test(t.n)))) return;
+    if (t.use || (!t.ref && !t.src && (!looksWire(t.s) || isMeasure(t.s) || /^\d{1,2}$/.test(t.n)))) return;
     const far = t.ref && !t.ref.weak, Q = (far ? 11 : 6) * u;
     for (const j of lg.query(t.box[0] - Q, t.box[1] - Q, t.box[2] + Q, t.box[3] + Q)) {
       const l = loose[j];
@@ -157,6 +157,7 @@ export function nameEverything(an) {
       const strong = /^[-=+]*[A-Z0-9+=]*[A-Z]+\d+[A-Z]?(?:[.\-:/]?\d+)?$/.test(t.n) || /^\d+[A-Z]+\d+$/.test(t.n);
       const cy = Math.abs(t.cy - (e.box[1] + e.box[3]) / 2) / u, cx = Math.abs(t.cx - (e.box[0] + e.box[2]) / 2) / u;
       let s = d + 0.18 * Math.min(cx, cy) + (strong ? 0 : /\d/.test(t.s) ? 0.8 : 1.6) + (small ? 1.6 : 0) + (t.s.length > 10 ? 1 : 0) + (/\s/.test(t.s) ? 0.8 : 0) + (t.src ? 2 : 0) + wirePenalty(t);
+      if (inside && /^[-=+]*X[A-Z]{0,2}\d{0,3}[:.]\d{1,3}[A-Z]?$/.test(t.n)) s -= 1.5; // ô hàng kẹp ghi cả tên cực X1:7 lẫn nơi đấu tới K7:14
       if (/^(?:A[12]|B[12]|X[12]|[UVW][12]?|\d?[LT]\d|COM|NO|NC|PE|[A-Z])$/.test(t.n)) s += 2.5; // thường là số chân, tên pha
       pairs.push({ e, t: i, s });
     }
@@ -288,7 +289,7 @@ export function nameEverything(an) {
   an.wireLabels = [];
   const cands = []; let above = 1, below = 0;
   for (const t of texts) {
-    if (t.use || t.strip || t.ref || !(looksWire(t.s) || t.src)) continue;
+    if (t.use || t.strip || t.ref || !(looksWire(t.s) && wireName(t.s) || t.src)) continue;
     const lim = Math.max(t.h / 2, Math.min(t.box[2] - t.box[0], t.box[3] - t.box[1]) / 2) + 1.45 * u, L = [];
     // hướng từ thân chữ xuống chân chữ: chữ đọc từ dưới lên có chân nằm bên phải
     const [nx, ny] = t.dir === 'h' ? [0, 1] : t.ang > 0 ? [-1, 0] : [1, 0];

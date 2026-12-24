@@ -2,7 +2,7 @@
 // liên kết giữa các trang, điểm nguồn, chỉ mục tìm kiếm. Có tính đến các chỉnh sửa tay.
 import { DSU, Grid, hyp, distPointSeg, distPointBox } from './geom.js';
 import { PASS_COST } from './analyze.js';
-import { key, wireKey, poleOf, norm, twin, sourceOf, polName, kindByTag, switchName, isFeed, isReturn, looksTag, isLinkPlate } from './labels.js';
+import { key, wireKey, poleOf, norm, twin, sourceOf, polName, kindByTag, switchName, isFeed, isReturn, looksTag, isLinkPlate, sameWire } from './labels.js';
 import { fold } from './viet.js';
 import { gridOf } from './naming.js';
 
@@ -28,6 +28,7 @@ export function describe(e) {
     return 'tiếp điểm';
   }
   if (e.type === 'symbol' && (e.release || k === 'mcb')) return 'bộ nhả áp tô mát';
+  if (e.type === 'device' && /^X[A-Z]{0,2}\d{0,3}:\d{1,3}[A-Z]?$/.test(key(e.tag || ''))) return 'cực đấu dây'; // ô trong sơ đồ hàng kẹp
   return TYPE_NAME[e.type] || 'phần tử';
 }
 export const contactState = kind => ({ NO: 'thường mở', NC: 'thường đóng', CO: 'chuyển đổi' }[kind] || '');
@@ -287,7 +288,7 @@ function linkPages(M) {
     const k = w.split('|')[0];
     if (set.size < 2 || /^(?:\d{1,2}|[A-Z])$/.test(k) || /^(?:PE|GND|\+|-|\u2212)$/.test(k)) continue;
     const own = i => M.nets[i].labels.find(s => wireKey(s) === w), src = sourceOf(own([...set][0]));
-    if (src && src.pol === 'E') continue;
+    if (src && src.pol === 'E' || ![...set].every(i => sameWire(own(i)))) continue;
     const cost = PASS_COST.samelabel + (src ? 1 : 0), by = new Map();
     for (const i of set) { const g = M.group[pageOfNet(i)]; if (!by.has(g)) by.set(g, []); by.get(g).push({ s: own(i), n: labelNode(M, i, own(i)) }); }
     const tie = (a, b, g) => M.links.push({ a: a.n, b: b.n, type: 'samelabel', cost, label: b.s, g });
@@ -334,7 +335,7 @@ function indexAll(M) {
   });
   M.pages.forEach((an, p) => {
     if (!an) return;
-    for (const t of an.texts) if (!t.use || t.use === 'ref') add({ kind: 'text', p, x: t.cx, y: t.cy, at: at(p, t.cx, t.cy), label: t.s, w: 8, what: 'chữ trên bản vẽ', t: t.i });
+    for (const t of an.texts) if (!t.use || t.use === 'ref') add({ kind: 'text', p, x: t.cx, y: t.cy, at: at(p, t.cx, t.cy), label: t.s, w: 8, what: 'chữ trên bản vẽ', mark: t.box });
   });
 }
 

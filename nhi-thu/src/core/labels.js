@@ -31,7 +31,7 @@ const RX = {
  */
 export function sourceOf(s) {
   const n = norm(s);
-  if (!n || n.length > 22) return null;
+  if (!n || n.length > 22 || METRE.test(s)) return null; // 7m là chiều dài cáp, không phải cực M
   const strong = new RegExp(`${V}V`).test(n) || /NGUON|SUPPLY|SOURCE|MAINS|BATT|ACQUY/.test(n);
   if (RX.minus.some(r => r.test(n)) && !/^\d+-$/.test(n)) return { pol: '-', strong: strong || n === '-' ? strong : false };
   if (RX.plus.some(r => r.test(n))) {
@@ -92,6 +92,17 @@ export const looksTag = s => {
 export const looksAnsi = s => /^(?:2[0-9]|3[0237]|4[036789]|5[0-279]|6[0234578]|7[146-9]|8[0-9]|9[0-9])(?:[-/]?[A-Z0-9]{1,3})?(?:\/\d{2}[A-Z]?)?$/i.test(s.trim());
 /** Số dây hoặc tên điện thế. Có khoảng trắng thì chỉ nhận dạng hai phần, một phần là số: "N 101", "101 A"; còn lại là lời ghi chú. */
 export const looksWire = s => /^[A-Z0-9+\-~][A-Z0-9+\-.:/()]{0,11}$/i.test(s.replace(/\s/g, '')) && (!/\S\s+\S/.test(s) || /^(?:[\d+-]+\s+\S+|\S+\s+[\d+-]+)$/.test(s.trim()));
+const AMP = /^(?:[1-468]|1[0356]|2[05]|32|40|50|63|80|100|125|160|200|250|400|630)A$/, PIN = /^(?:[UVWABX][12]|T[1-6]|(?:BO|BI|DI|DO|AI|AO|RO|COM|IN|OUT|[IQ])\d{1,2}[+-]?)$/;
+const METRE = /^\s*\d+(?:[.,]\d+)?\s?m\s*$/, SECTION = /^(?:0[.,](?:5|75)|1[.,][05]|2[.,]5|4[.,]0)$/;
+/** Dòng định mức, chiều dài, tiết diện: không bao giờ là số dây. 133A là số dây, còn 125A là dòng định mức. */
+export const isMeasure = s => { const n = norm(s); return METRE.test(s) || SECTION.test(n) || isRating(s) && !(/^\d{3}[A-Z]$/.test(n) && !AMP.test(n)); };
+/** Chữ được dùng làm tên gọi của một dây: không phải số đo, không phải lời ghi chữ thường như Cáp, Cable. */
+export const wireName = s => !!sourceOf(s) || !isMeasure(s) && !/\p{Ll}{2}/u.test(s) && /[\p{L}\d]/u.test(s);
+/**
+ * Nhãn đủ tin để coi dây ở hai chỗ cách nhau là một: tên cực nguồn hoặc số dây có chữ số. Không tính những chữ hay lặp lại trên
+ * nhiều dây khác nhau: SUPPLY, COM, mã màu GNYE, tên chân BO1, COM2, I0. Thà không nối để người xem tự nối, còn hơn nối nhầm hai mạch.
+ */
+export const sameWire = s => !!sourceOf(s) || wireName(s) && /\d/.test(s) && !PIN.test(norm(s));
 /** Gộp các chữ có hình gần giống nhau (O với 0, I với 1...) để vẫn tìm ra khi gõ hoặc đọc nhầm. */
 export const twin = k => k.replace(/[OQ]/g, '0').replace(/[IL]/g, '1').replace(/Z/g, '2').replace(/S/g, '5').replace(/G/g, '6').replace(/B/g, '8');
 

@@ -5,6 +5,7 @@ import { dxfR12, dxfLayouts } from './dxf-kieu.mjs';
 import { parseDxf } from '../src/core/dxf.js';
 import { search, hitTest } from '../src/core/model.js';
 import { condition, toText } from '../src/core/trace.js';
+import { sameWire } from '../src/core/labels.js';
 
 const CAT = [
   '+110VDC > X1:1 > 1QF:1-2 > 43LR:5-6 > SB2:13-14 > X1:6 > 52a:13-14 > X1:7 > YT1',
@@ -87,6 +88,22 @@ test('cùng số dây ở hai chỗ thì nối, nhưng +110VDC với -110VDC và
   assert.equal(same.filter(l => /^[A-Z]$/i.test(l.label)).length, 0);
   assert.equal(find(M, '+110VDC').label, '+110VDC'); assert.equal(find(M, '-110VDC').label, '-110VDC');
   assert.deepEqual([...new Set(search(M, '110VDC').filter(o => o.kind === 'net').map(o => o.label))].sort(), ['+110VDC', '-110VDC']);
+});
+
+test('chữ hay lặp lại trên nhiều dây không được coi là số dây chung', () => {
+  for (const x of ['133', '101', 'A411', 'n102', '133A', '208N', '24V2', '+110VDC', '-KM1', 'L1/N', '1003', 'X1:7', '7L+']) assert.equal(sameWire(x), true, x);
+  for (const x of ['Cáp', 'Cap', 'COM', 'SUPPLY', 'GNYE', '16A', '20A', 'C16', '125A', '2,5', '1.5', '0.75', '7m', '2.5mm2', '6 bar', 'BO1', 'BI12', 'COM2', 'I0', 'A1', 'U1', '--']) assert.equal(sameWire(x), false, x);
+});
+
+test('sơ đồ hàng kẹp: tìm đúng cực, đi qua ô cực, không nối các dây với nhau vì chữ giống nhau', () => {
+  const path = (pts, closed) => ({ pts, closed, stroke: true, lw: 0.35 }), T = (s, x, y, up, h = 3) => ({ s, x, y, w: s.length * h * 0.75, h, ang: up ? -Math.PI / 2 : 0 }), paths = [], texts = [T('SƠ ĐỒ ĐẤU NỐI HÀNG KẸP X1', 20, 285), T('+110VDC', 41, 55)];
+  for (let i = 1; i <= 12; i++) {
+    const x = 33 + i * 15; paths.push(path([[x, 100], [x + 15, 100], [x + 15, 152], [x, 152]], true), path([[x + 7.5, 100], [x + 7.5, 62]]), path([[x + 7.5, 152], [x + 7.5, 225]]));
+    texts.push(T('X1:' + i, x + 9, 148, 1), T(`K${i}:14`, x + 9, 121, 1), T('Cáp', x + 6.5, 205, 1), T('16A', x + 6.5, 180, 1), T(String(200 + i), x + 6.5, 92, 1));
+  }
+  const M = model([{ w: 420, h: 297, paths, texts }]); assert.equal(M.links.filter(l => l.type === 'samelabel').length, 0);
+  const at = i => hitTest(M, 0, (40.5 + i * 15) * M.pages[0].w / 420, 215 * M.pages[0].h / 297), hit = find(M, 'X1:7'); assert.equal(hit.label, 'X1:7'); assert.equal(hit.what, 'cực đấu dây');
+  assert.deepEqual(run(M, at(1)).feed.map(line), ['+110VDC > X1:1 > dây']); for (const i of [2, 7, 12]) assert.equal(run(M, at(i)).feed.length, 0, 'cực ' + i);
 });
 
 for (const [name, make] of [['R12, tờ vẽ là khối chèn tỷ lệ 2, chấm nối bị tách mảnh', dxfR12], ['mỗi tờ một layout', dxfLayouts]]) test(`DXF ${name}: vẫn đủ nhánh và đúng thứ tự tờ`, () => {

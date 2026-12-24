@@ -170,6 +170,17 @@ export function paintTrace(c, t, p, o) {
   c.restore();
 }
 
+/** Vị trí cần xem khi chưa có đường mạch nào: khoanh vị trí, tô vàng phần dây đang nối liền với nó. */
+export function paintSpot(c, t, p, M, x) {
+  const an = M.pages[p]; if (!an || x.p !== p) return;
+  const k = an.u * t.s, e = x.el != null ? M.els[x.el] : null, pins = !e ? [] : x.pin != null ? [e.pins[x.pin]] : e.pins, nets = new Set(x.kind === 'net' ? [M.nodes[x.n].net] : pins.map(q => M.nodes[q.n].net));
+  c.save(); c.lineCap = 'round'; c.strokeStyle = INK.warn; c.lineWidth = Math.min(8, Math.max(4, 0.45 * k)); c.globalAlpha = 0.6; c.globalCompositeOperation = 'multiply';
+  for (const g of M.edges) if (g.p === p && !g.cut && nets.has(M.nodes[g.a].net)) { const a = M.nodes[g.a], b = M.nodes[g.b]; poly(c, g.pts || [[a.x, a.y], [b.x, b.y]], t); c.stroke(); }
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  const b = e?.box || x.box || x.mark; if (b) boxPath(c, b, t, Math.max(3, 0.24 * k)); else { c.beginPath(); c.arc(x.x * t.s + t.x, x.y * t.s + t.y, Math.max(7, Math.min(13, 0.42 * k)), 0, 7); }
+  c.lineWidth = 6; c.strokeStyle = '#fff'; c.stroke(); c.lineWidth = 3.5; c.strokeStyle = INK.dark; c.stroke(); c.restore();
+}
+
 /** Tô mỗi mạch nối liền một màu, để kiểm tra phần mềm nhận dây có đúng không. */
 export function paintNets(c, t, p, M) {
   const an = M.pages[p]; if (!an) return;

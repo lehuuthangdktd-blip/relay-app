@@ -138,10 +138,19 @@ export function turnRaw(raw, k) {
   };
 }
 
-/** Bản vẽ có sẵn chữ mà phần lớn chữ nằm ngang hông hoặc lộn ngược: trả về số lần cần xoay để đọc xuôi. */
+/** Điểm của một chuỗi khi xét chiều đọc: từ dài đáng tin hơn hẳn số và ký hiệu ngắn. */
+export const wordy = s => (s.match(/[\p{L}\d]+/gu) || []).reduce((a, w) => a + Math.min(w.length, 12) ** 2, 0);
+
+/** n[k]: điểm của các chữ đứng xuôi sau khi xoay k lần 90 độ theo chiều kim đồng hồ. Chỉ xoay khi hơn chiều đang có lead lần. */
+export function turnOf(n, wide, lead) {
+  const s = n.map((v, k) => v * (wide === !(k & 1) ? 2 : 1)), best = [1, 2, 3].sort((a, b) => s[b] - s[a])[0];
+  return s[best] >= 60 && s[best] > lead * s[0] ? best : 0;
+}
+
+/** Bản vẽ có sẵn chữ mà cả tờ nằm ngang hông hoặc lộn ngược: trả về số lần cần xoay để đọc xuôi. File từ CAD gần như luôn đúng chiều. */
 export function uprightTurn(raw) {
-  const n = [0, 0, 0, 0];
-  for (const t of raw.texts) { const q = t.ang / (Math.PI / 2), r = Math.round(q); if (Math.abs(q - r) < 0.05) n[((r % 4) + 4) % 4] += (t.s.match(/[\p{L}\d]/gu) || []).length; }
-  const best = [1, 2, 3].sort((a, b) => n[b] - n[a])[0];
-  return n[best] >= 20 && n[best] > (raw.h > raw.w && best !== 2 ? 1.5 : 3) * n[0] ? 4 - best : 0;
+  const T = []; for (const t of raw.texts) { const q = t.ang / (Math.PI / 2), r = Math.round(q), c = Math.cos(t.ang), s = Math.sin(t.ang); if (Math.abs(q - r) < 0.05) T.push({ k: ((-r % 4) + 4) % 4, v: wordy(t.s), x: t.x + (c * t.w + s * t.h) / 2, y: t.y + (s * t.w - c * t.h) / 2 }); }
+  const lo = f => Math.min(...T.map(f)), hi = f => Math.max(...T.map(f)), X = t => t.x, Y = t => t.y, x0 = lo(X), x1 = hi(X), y0 = lo(Y), y1 = hi(Y), dx = 0.05 * (x1 - x0), dy = 0.05 * (y1 - y0), n = [0, 0, 0, 0];
+  for (const t of T) n[t.k] += t.v * (t.x < x0 + dx || t.x > x1 - dx || t.y < y0 + dy || t.y > y1 - dy ? 9 : 1);
+  return turnOf(n, raw.w > raw.h, 3);
 }

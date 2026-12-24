@@ -34,7 +34,7 @@ Lần đầu mở, ứng dụng hiện sẵn một bản vẽ mẫu đã dò đ�
 |---|---|
 | Đỏ | Đường từ nguồn đến vị trí |
 | Xanh | Đường về cực âm hoặc trung tính |
-| Vàng | Chỗ suy luận, bản vẽ không thể hiện rõ, cần kiểm tra |
+| Vàng | Chỗ suy luận, bản vẽ không thể hiện rõ, cần kiểm tra. Khi chưa lần ra nguồn: phần dây đang nối liền với vị trí |
 
 Với mỗi tiếp điểm, danh sách ghi trạng thái vẽ (thường mở, thường đóng) và điều kiện để có điện đi qua (phải đóng lại, phải giữ nguyên).
 
@@ -52,7 +52,7 @@ Với mỗi tiếp điểm, danh sách ghi trạng thái vẽ (thường mở, t
 
 - Chụp thẳng góc, lấy đủ khung bản vẽ, đủ sáng, không có bóng tay. Trải phẳng giấy, vì nếp gấp và giấy cong không nắn được.
 - Bản vẽ A3 cần ảnh rộng từ 3000 điểm ảnh. Gửi qua Zalo thì gửi dạng file để ảnh không bị nén.
-- Trang bị xoay sai chiều: mở trình đơn, chọn "Xoay trang này". Các chỗ đã sửa tay trên trang được giữ nguyên.
+- Trang bị xoay sai chiều: mở trình đơn, chọn "Xoay trang này". Các chỗ đã sửa tay trên trang được giữ nguyên. Hay gặp ở tờ hàng kẹp có nhãn viết dọc mà lại chụp nằm ngang hông.
 
 ## Nhiều tủ dùng trùng số dây
 
@@ -79,7 +79,7 @@ Mở trình đơn, chọn "Xem các mạch đã nhận ra". Mỗi mạch nối l
 | Nối dây đúng, file PDF từ phần mềm | 1872/1889 (99,1%) |
 | Phần tử hai cực đúng đầu nối, file PDF từ phần mềm | 716/723 (99,0%) |
 | Gõ tên tìm đúng vị trí, file PDF từ phần mềm | 93,2% của 516 vị trí |
-| Số dây gắn đúng dây, file PDF từ phần mềm | 364/387 (94,1%) |
+| Số dây gắn đúng dây, file PDF từ phần mềm | 363/387 (93,8%) |
 | Đọc đúng nhãn trên bản scan giả lập 300 dpi, nghiêng và có nhiễu | 578/662 (87,3%), 5 trang |
 | Đọc đúng nhãn trên ảnh chụp giả lập rộng 4000 điểm ảnh, méo phối cảnh 3% | 474/533 (88,9%), 4 trang |
 | Đọc đúng nhãn trên ảnh chụp giả lập rộng 2048 điểm ảnh, méo phối cảnh 3% | 443/533 (83,1%), 4 trang |
@@ -93,6 +93,7 @@ Mở trình đơn, chọn "Xem các mạch đã nhận ra". Mỗi mạch nối l
 - Dây vẽ liền phía sau tiếp điểm làm tiếp điểm bị bỏ qua.
 - Trên bản scan, chữ đè lên nét vẽ hoặc hai nhãn đè lên nhau hay bị đọc sai.
 - Các tủ có sơ đồ khác nhau nhưng dùng trùng số dây không tự chia cụm được, phải khai báo trong "Cụm trang theo tủ".
+- Hai dây chỉ được coi là một khi cùng số dây có chữ số hoặc cùng tên cực nguồn. Nhãn chỉ có chữ (ví dụ YM, TRIP), tên chân (BO1, COM2) không tự nối giữa các chỗ, cần nối tay.
 - Danh sách hiện tối đa 12 nhánh cấp song song.
 
 ## Bảo mật

@@ -50,6 +50,13 @@ test('trang nằm ngang hông được xoay lại theo chiều chữ rồi dò �
   }
 });
 
+test('tờ hàng kẹp có nhãn cực viết dọc nhiều hơn chữ ngang không bị xoay nhầm', () => {
+  const T = (s, x, y, ang = 0, h = 3) => ({ s, x, y, w: s.length * h * 0.8, h, ang }), texts = [T('SƠ ĐỒ ĐẤU NỐI HÀNG KẸP X1', 20, 288, 0, 4), T('Tờ 3/3', 390, 288, 0, 4)];
+  for (let i = 1; i <= 8; i++) texts.push(T(String(i), i * 50 - 25, 6)); for (let i = 0; i < 6; i++) texts.push(T('ABCDEF'[i], 4, 30 + i * 45));
+  for (let i = 1; i <= 24; i++) texts.push(T('X1:' + i, 40 + i * 13, 120, -Math.PI / 2), T('K' + i + ':14', 40 + i * 13, 80, -Math.PI / 2), T('Cáp W' + (100 + i), 40 + i * 13, 200, -Math.PI / 2));
+  const raw = { w: 420, h: 297, paths: [], texts }; assert.equal(uprightTurn(raw), 0); assert.equal(uprightTurn(turnRaw(raw, 2)), 2);
+});
+
 test('vòng tròn nhỏ có dây xuyên qua, có gạch chéo hoặc dấu X', () => {
   const d = 10 * Math.SQRT1_2, wire = [100, 40, 100, 260], G = (l, r) => { const g = draw(l, r, 4, 300, 300), b = binarize(g, 300, 300); return findCircles(b, 300, 300, 24, strokeWidth(b, 300, 300)); };
   for (const [name, l] of [['dây xuyên qua', [wire]], ['gạch chéo', [[100, 40, 100, 90], [100, 110, 100, 260], [100 - 15, 115, 115, 85]]], ['dấu X', [[100, 40, 100, 90], [100, 110, 100, 260], [100 - d, 100 - d, 100 + d, 100 + d], [100 - d, 100 + d, 100 + d, 100 - d]]]]) {

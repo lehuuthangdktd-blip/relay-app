@@ -1,6 +1,6 @@
 // Dò đường từ nguồn đến một vị trí. Tìm trên đồ thị lưới điện (net), sau đó dựng lại từng đoạn dây trên bản vẽ.
 import { PASS_COST } from './analyze.js';
-import { isFeed, isReturn, opposite, polName, key } from './labels.js';
+import { isFeed, isReturn, opposite, polName, key, wireName } from './labels.js';
 import { isLoad, describe, contactState } from './model.js';
 import { gridOf } from './naming.js';
 
@@ -362,7 +362,7 @@ function mergeGaps(M, steps, segs) {
 export function wireLabelFor(M, net, edges) {
   if (net === undefined) return '';
   for (const h of edges) if (M.edgeLabel.has(h.i)) return M.edgeLabel.get(h.i);
-  return M.nets[net].labels[0] || '';
+  return M.nets[net].labels.find(wireName) || '';
 }
 
 /** Các đầu dây hở, tham chiếu trang trong vùng mạch đã quét: ứng viên để người dùng chỉ định nguồn. */

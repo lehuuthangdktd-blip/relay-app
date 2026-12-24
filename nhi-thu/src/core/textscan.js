@@ -1,6 +1,7 @@
 // Tìm các dòng chữ trên ảnh bản vẽ (nằm ngang và dựng đứng), tách khỏi nét vẽ để đưa vào nhận dạng chữ.
 import { components, runsToLines, strokeWidth, estimateUnit, ring, findCircles } from './raster.js';
 import { LINE } from './reader.js';
+import { turnOf, wordy } from './flat.js';
 
 /** Mảng tô đặc (chấm nối, mũi tên, đèn tô đen): nhiều điểm ảnh có bề dày lớn hơn hẳn nét chữ. Đo trên ảnh gốc b0, vì dây chạy qua mũi tên đã bị xóa khỏi b. */
 function solid(b0, b, w, h, c, lim) {
@@ -170,17 +171,17 @@ const pt = r => r.c - 25 * r.miss;
 
 /**
  * Ảnh chụp, bản quét hay bị xoay: đọc thử một số nhãn theo các chiều, trả về số lần cần xoay 90 độ theo chiều kim đồng hồ
- * để chữ đứng xuôi. Số dây có thể ghi dọc theo dây, còn chữ dài (tên bản vẽ, mô tả) gần như luôn nằm ngang nên được tính nặng hơn.
+ * để chữ đứng xuôi. Số dây ghi dọc theo dây, nhãn cực hàng kẹp cũng hay viết dọc, còn chữ sát mép giấy (khung tên) luôn theo
+ * chiều tờ giấy nên được tính nặng hơn. Tờ nằm ngang thường gặp hơn tờ đứng.
  */
 export function wayUp(g, F, w, h, read) {
-  const W = l => Math.min(l.n, 20) ** 2, sum = l => l.reduce((s, x) => s + W(x), 0);
-  const pick = up => F.lines.filter(l => !!l.up === up && l.n > 2 && l.n < 36).sort((a, b) => b.n - a.n), A = pick(false), B = pick(true), some = l => l.slice(0, 16);
-  const one = (l, down) => readOne(g, F, w, h, read, l, down), a0 = some(A).map(l => one(l, false)), fine = (r, i) => r.c >= 80 && r.miss <= 0.12 * A[i].n;
-  if (sum(A) >= sum(B) && a0.length > 3 && a0.filter(fine).length >= 0.5 * a0.length) return 0;
-  const n = [0, 0, 0, 0], vote = (l, p, q, i, j) => { if (Math.abs(pt(p) - pt(q)) >= 40 && Math.max(pt(p), pt(q)) >= 60) n[pt(p) > pt(q) ? i : j] += W(l); };
-  some(A).forEach((l, i) => vote(l, a0[i], one(l, true), 0, 2)); some(B).forEach(l => vote(l, one(l, false), one(l, true), 1, 3));
-  const best = [1, 2, 3].sort((x, y) => n[y] - n[x])[0];
-  return n[best] >= 60 && n[best] > (best !== 2 && h > w ? 1 : 1.6) * n[0] ? best : 0;
+  const L = F.lines.filter(l => l.n > 2 && l.n < 36).sort((a, b) => b.n - a.n), done = new Map(), mid = (l, i) => (l.box[i] + l.box[i + 2]) / 2; if (!L.length) return 0;
+  const inner = i => { const v = L.map(l => mid(l, i)).sort((a, b) => a - b), a = v[Math.round(0.01 * (v.length - 1))], b = v[Math.round(0.99 * (v.length - 1))]; return l => mid(l, i) >= a + 0.05 * (b - a) && mid(l, i) <= b - 0.05 * (b - a); }, inX = inner(0), inY = inner(1);
+  // mỗi nhãn đọc xuôi và ngược; điểm tính theo từng từ, vì dòng ngang được gộp cả câu còn dòng dọc thì tách từng từ
+  const look = l => { if (!done.has(l)) { const p = readOne(g, F, w, h, read, l, false), q = readOne(g, F, w, h, read, l, true), a = pt(p), b = pt(q); done.set(l, Math.abs(a - b) < 40 || Math.max(a, b) < 60 ? [0, 0] : [(l.up ? 1 : 0) + (a > b ? 0 : 2), wordy((a > b ? p : q).s)]); } return done.get(l); };
+  const add = (n, list) => { for (const l of list) { const [k, v] = look(l); n[k] += v; } return n; }, e = add([0, 0, 0, 0], L.filter(l => !inX(l) || !inY(l)).slice(0, 14));
+  if (w > h && e[0] >= 60 && e[0] > 3 * (e[1] + e[2] + e[3])) return 0;
+  return turnOf(add(e.map(v => 4 * v), [...L.filter(l => !l.up).slice(0, 16), ...L.filter(l => l.up).slice(0, 16)]), w > h, 1.6);
 }
 
 /**

@@ -29,6 +29,8 @@ const feeds = p => p.evaluate(() => (nhiThu.S.res?.feed || []).map(f => f.steps.
 /** Tọa độ màn hình của một điểm trên bản vẽ. */
 const at = async (p, x, y) => { const b = await p.locator('#over').boundingBox(), t = await p.evaluate(() => ({ ...nhiThu.V.t })); return [b.x + x * t.s + t.x, b.y + y * t.s + t.y]; };
 const still = p => p.waitForTimeout(450);
+/** Màu của lớp đánh dấu tại một điểm trên bản vẽ. */
+const ink = (p, x, y) => p.evaluate(([x, y]) => { const o = document.getElementById('over'), t = nhiThu.V.t, k = o.width / o.clientWidth, c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); c.drawImage(o, -Math.round((x * t.s + t.x) * k), -Math.round((y * t.s + t.y) * k)); return [...c.getImageData(0, 0, 1, 1).data]; }, [x, y]);
 
 const T = {
   async 'bản vẽ mẫu mở sẵn, đi từng đoạn và sang trang'() {
@@ -87,6 +89,25 @@ const T = {
     await p.waitForFunction(() => nhiThu.S.doc && !nhiThu.S.doc.cu && !nhiThu.S.busy, null, { timeout: 60000 }); assert.deepEqual(await state(), [3, true, true, false]); await check();
     await p.waitForTimeout(400); await p.reload(); await p.waitForFunction(() => globalThis.nhiThu?.S.doc?.name === 'anh-chup.jpg' && !nhiThu.S.busy, null, { timeout: 60000 }); assert.deepEqual(await state(), [3, true, true, false]); await check();
     return p;
+  },
+  async 'ảnh tờ hàng kẹp nhãn viết dọc: đúng chiều thì giữ nguyên, lộn ngược thì xoay lại'() {
+    const p = await open(); for (const flip of [0, 1]) {
+      await p.evaluate(async flip => {
+        const c = document.createElement('canvas'); c.width = 3300; c.height = 2334; const x = c.getContext('2d', { alpha: false }); x.fillStyle = '#fff'; x.fillRect(0, 0, 3300, 2334); if (flip) { x.translate(3300, 2334); x.rotate(Math.PI); } x.fillStyle = x.strokeStyle = '#111'; x.lineWidth = 4;
+        const T = (s, X, Y, up, h = 34) => { x.save(); x.translate(X, Y); if (up) x.rotate(-Math.PI / 2); x.font = h + 'px sans-serif'; x.fillText(s, 0, 0); x.restore(); }, box = (a, b, w, h) => x.strokeRect(a, b, w, h);
+        box(60, 60, 3180, 2214); box(60, 2100, 3180, 174); T('SƠ ĐỒ ĐẤU NỐI HÀNG KẸP X1', 160, 2200, 0, 44); T('Tờ 3 trên 3', 2800, 2200, 0, 44);
+        for (let i = 1; i <= 21; i++) { const X = 260 + i * 120; box(X, 800, 120, 420); T('X1:' + i, X + 74, 1180, 1); T('K' + i + ':14', X + 74, 960, 1); T(String(100 + i), X + 74, 740, 1); T('Cáp W' + (20 + i), X + 74, 1640, 1); x.beginPath(); x.moveTo(X + 90, 1220); x.lineTo(X + 90, 1800); x.stroke(); }
+        const bytes = new Uint8Array(await (await new Promise(r => c.toBlob(r))).arrayBuffer()); nhiThu.S.doc.cu = true; nhiThu.openList([{ name: `hang-kep-${flip}.png`, bytes }]);
+      }, flip);
+      await p.waitForFunction(() => nhiThu.S.doc && !nhiThu.S.doc.cu && !nhiThu.S.busy, null, { timeout: 60000 }); assert.equal(await p.evaluate(() => nhiThu.S.doc.pages[0].turn), flip * 2);
+    }
+    // chưa lần ra nguồn vẫn phải khoanh đúng ô X1:7, tô đúng dây của nó và không kéo theo dây của cực khác
+    for (const [q, title, what] of [['X1:7', 'X1:7', /^cực đấu dây, trang 1/], ['K7:14', 'K7:14', /^chữ cạnh cực đấu dây X1:7/]]) {
+      await find(p, q); await still(p); assert.equal(await p.locator('#body h2').first().innerText(), title); assert.match(await p.locator('#body .goal p').innerText(), what); assert.equal(await p.locator('.run').count(), 0); assert.doesNotMatch(await p.locator('#body').innerText(), /W2[1-689]/);
+      const m = await p.evaluate(() => { const M = nhiThu.S.M, e = M.els[nhiThu.S.hit.el], n = M.nodes[e.pins[0].n]; return { box: e.box, n: [n.x, n.y], k: M.pages[0].w / 3300 }; }), [r, g, b, a] = await ink(p, m.n[0], m.n[1] + 100 * m.k);
+      assert.ok(a > 100 && r > 200 && g > 120 && b < 80, `dây của X1:7 phải được tô vàng: ${[r, g, b, a]}`); assert.equal((await ink(p, m.n[0] + 120 * m.k, m.n[1] + 100 * m.k))[3], 0);
+    }
+    await find(p, '107'); await still(p); const c = await p.evaluate(() => nhiThu.S.hit.mark); assert.ok(c && (await Promise.all([0, 1, 2, 3, 4, 5, 6].map(i => ink(p, (c[0] + c[2]) / 2, c[1] - i / 2)))).some(v => v[3] > 200), 'chữ 107 phải được khoanh'); return p;
   },
   async 'xoay trang bằng tay, chỗ đã sửa tay được giữ, xuất và nhập kèm chiều xoay'() {
     const p = await open(); await load(p, 'ban-ve-mau.pdf'); const e = await p.evaluate(() => { const e = nhiThu.S.M.els.find(e => e.tag === 'YC'); nhiThu.S.edits.tags.push({ p: e.p, x: (e.box[0] + e.box[2]) / 2, y: (e.box[1] + e.box[3]) / 2, s: 'YC9' }); return nhiThu.S.doc.pages.map(g => [g.w, g.h]); });
