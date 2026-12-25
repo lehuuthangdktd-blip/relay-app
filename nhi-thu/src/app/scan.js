@@ -41,7 +41,7 @@ async function render(page, s) {
 
 const inside = (b, t, m) => b[0] >= t[0] - m && b[1] >= t[1] - m && b[2] <= t[2] + m && b[3] <= t[3] + m;
 
-const VER = 3; // đổi khi cách đọc ảnh thay đổi, để kết quả đã nhớ từ bản cũ được đọc lại
+const VER = 4; // đổi khi cách đọc ảnh thay đổi, để kết quả đã nhớ từ bản cũ được đọc lại
 const limit = () => (phone() ? 12 : 24) * 1e6; // số điểm ảnh tối đa đem đi đọc
 
 /** Ảnh chụp bị méo phối cảnh: dựng ảnh đã nắn để hiển thị khớp với nét và chữ đọc được. */

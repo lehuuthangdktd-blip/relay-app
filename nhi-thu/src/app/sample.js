@@ -48,8 +48,8 @@ function frame(p, no, title) {
 /** Dòng chú thích chức năng ở cuối mỗi cột. */
 const foot = (p, list) => { p.line(16, 240, 410, 240); for (const [x, a, b] of list) { p.text(a, x, 247, { a: 'm', h: 2 }); if (b) p.text(b, x, 252, { a: 'm', h: 2 }); } };
 
-function sheet1() {
-  const p = new Pen(); frame(p, 1, 'Mạch đóng, cắt máy cắt');
+function sheet1(P) {
+  const p = new P(); frame(p, 1, 'Mạch đóng, cắt máy cắt');
   const T = 66, B = 230;
   // nguồn vào qua áp tô mát hai cực
   p.text('+110VDC', 45, 26, { a: 'm', h: 2.4 }); p.column(45, 28, T, [['term', 34, 'X1:1'], ['no', 48, '1QF', '1', '2']]);
@@ -72,8 +72,8 @@ function sheet1() {
   return p;
 }
 
-function sheet2() {
-  const p = new Pen(); frame(p, 2, 'Rơ le bảo vệ, rơ le trung gian');
+function sheet2(P) {
+  const p = new P(); frame(p, 2, 'Rơ le bảo vệ, rơ le trung gian');
   const T = 50, B = 230;
   p.line(50, T, 392, T); p.ref(50, T, -1, '101/1.8'); p.ref(392, T, 1, '101/3.1');
   p.line(50, B, 392, B); p.ref(50, B, -1, '102/1.8'); p.ref(392, B, 1, '102/3.1');
@@ -89,8 +89,8 @@ function sheet2() {
   return p;
 }
 
-function sheet3() {
-  const p = new Pen(); frame(p, 3, 'Mạch tín hiệu');
+function sheet3(P) {
+  const p = new P(); frame(p, 3, 'Mạch tín hiệu');
   const T = 50, B = 230;
   p.line(50, T, 360, T); p.ref(50, T, -1, '101/2.8');
   p.line(50, B, 360, B); p.ref(50, B, -1, '102/2.8');
@@ -103,4 +103,5 @@ function sheet3() {
 }
 
 export const SAMPLE_NAME = 'Bản vẽ mẫu, máy cắt 22kV';
-export function sampleSheets() { return [sheet1(), sheet2(), sheet3()].map(p => ({ w: 420, h: 297, dxf: true, paths: p.paths, texts: p.texts })); }
+/** P: lớp bút vẽ, các bài kiểm thử thay lớp này để vẽ cùng bộ tờ đó theo cách ghi chuyển trang khác. */
+export function sampleSheets(P = Pen) { return [sheet1(P), sheet2(P), sheet3(P)].map(p => ({ w: 420, h: 297, dxf: true, paths: p.paths, texts: p.texts })); }

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findFlat, warp, turnGray, turnPoint, turnRaw, uprightTurn } from '../src/core/flat.js';
-import { binarize, findCircles, strokeWidth } from '../src/core/raster.js';
+import { binarize, findCircles, strokeWidth, vectorize } from '../src/core/raster.js';
 import { sampleSheets } from '../src/app/sample.js';
 import { normalize } from '../src/core/prims.js';
 import { analyze } from '../src/core/analyze.js';
@@ -63,4 +63,27 @@ test('vòng tròn nhỏ có dây xuyên qua, có gạch chéo hoặc dấu X', (
     const c = G(l, [[100, 100, 10]]); assert.equal(c.length, 1, name); assert.ok(Math.hypot(c[0].x - 100, c[0].y - 100) < 1.5 && Math.abs(c[0].r - 10) < 2, name + ' ' + JSON.stringify(c));
   }
   assert.equal(G([wire, [60, 100, 140, 100]], []).length, 0);
+});
+
+// ---- ký hiệu chuyển trang trên bản quét. Chữ cao 26 điểm ảnh, nét dày 4 ----
+const fill = (g, f) => { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (f(x + 0.5, y + 0.5)) g[y * W + x] = 30; return g; };
+const disc = (cx, cy, r) => (x, y) => Math.hypot(x - cx, y - cy) <= r;
+/** Tam giác đặc, đáy giữa ở (x0, y0), chỉ về hướng dx, dy. */
+const head = (x0, y0, dx, dy, len = 30, half = 13) => (x, y) => { const a = (x - x0) * dx + (y - y0) * dy, c = Math.abs((x - x0) * dy - (y - y0) * dx); return a >= 0 && a <= len && c <= half * (1 - a / len); };
+const any = (...l) => (x, y) => l.some(f => f(x, y)), traced = g => vectorize(binarize(g, W, H), W, H, { unit: 26 });
+const texts = Array.from({ length: 12 }, (_, i) => ({ s: 'K' + (i + 1), x: 1450, y: 100 + 80 * i, w: 40, h: 26, ang: 0 })), read = (v, more = []) => nameEverything(analyze(normalize({ ...v, texts: [...texts, ...more], imageRatio: 1 })));
+
+test('đầu mũi tên đặc ở cuối dây không bị coi là chấm nối, chấm nối thật vẫn là chấm nối', () => {
+  const g = fill(draw([[100, 200, 700, 200], [400, 200, 400, 600], [900, 300, 1300, 300], [100, 800, 700, 800]]), any(disc(400, 200, 9), head(700, 200, 1, 0), head(400, 600, 0, 1), head(870, 300, 1, 0), disc(100, 800, 9)));
+  const v = traced(g), tri = v.paths.filter(p => p.fill && p.pts.length === 3);
+  assert.equal(v.dots.length, 2, 'chấm nối ở chỗ rẽ và chấm ở cuối dây'); assert.equal(tri.length, 3);
+  const [a] = tri.filter(t => t.pts.some(q => q[0] > 720 && q[0] < 740)); assert.ok(a.pts.filter(q => Math.abs(q[0] - 700) < 4).length === 2, 'đáy mũi tên nằm ở phía dây');
+  const an = read(v), at = (x, y) => an.nodes.reduce((b, n) => (Math.hypot(n.x - x, n.y - y) < Math.hypot(b.x - x, b.y - y) ? n : b)).net; assert.equal(at(100, 200), at(400, 600), 'mạch ở chỗ rẽ không bị đứt');
+});
+
+test('khung mũi tên, ô, vòng tròn ghi số tờ trên bản quét là chỗ kết thúc của dây', () => {
+  const g = draw([[100, 200, 700, 200], [700, 178, 860, 178], [700, 222, 860, 222], [700, 178, 700, 222], [860, 178, 884, 200], [860, 222, 884, 200], [100, 400, 700, 400], [700, 378, 860, 378], [700, 422, 860, 422], [700, 378, 700, 422], [860, 378, 860, 422], [100, 600, 700, 600]], [[734, 600, 34]]);
+  const an = read(traced(g), [{ s: '2/A1', x: 750, y: 210, w: 60, h: 20, ang: 0, c: 99 }, { s: '2/B1', x: 750, y: 410, w: 60, h: 20, ang: 0, c: 99 }, { s: 'A', x: 726, y: 610, w: 16, h: 20, ang: 0, c: 99 }]), end = (x, y) => an.ends.find(e => Math.hypot(e.x - x, e.y - y) < 8 && e.el >= 0);
+  assert.ok(end(700, 200)?.flag, 'khung mũi tên'); assert.ok(end(700, 400), 'ô chữ nhật'); assert.ok(end(700, 600)?.ring, 'vòng tròn'); assert.deepEqual(an.conns.filter(c => c.kind === 'ring').map(c => c.s), ['A']);
+  assert.deepEqual(an.refs.map(r => r.text).sort(), ['2/A1', '2/B1']);
 });

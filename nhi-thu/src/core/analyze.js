@@ -2,6 +2,7 @@
 // Kết quả là đồ thị: nodes (điểm), edges (đoạn dây), elements (phần tử nối các điểm).
 import { hyp, Grid, DSU, distPointSeg, distPointBox, segCross, distSegSeg, boxUnion } from './geom.js';
 import { markExplodedDashes, textBox } from './prims.js';
+import { findArrows } from './arrows.js';
 
 /** Chi phí khi đường dò đi qua từng loại phần tử. Tải (cuộn dây, đèn) rất đắt để đường không đi vòng qua tải khác. */
 export const PASS_COST = {
@@ -18,7 +19,7 @@ export function analyze(p, opt = {}) {
   markExplodedDashes(segsAll, u, p.circles);
 
   // ---- 1. Phân hướng và gộp các đoạn thẳng hàng ----
-  const obl = [], hv = [], dashed = [];
+  let obl = [], hv = []; const dashed = [];
   for (const s of segsAll) {
     const dx = Math.abs(s.x2 - s.x1), dy = Math.abs(s.y2 - s.y1), L = hyp(dx, dy);
     const o = dy <= Math.max(0.03 * u, 0.012 * L) ? 'h' : dx <= Math.max(0.03 * u, 0.012 * L) ? 'v' : 'o';
@@ -26,6 +27,8 @@ export function analyze(p, opt = {}) {
     if (s.dash && !opt.dashAsWire) { dashed.push(s); continue; }
     if (o === 'o') obl.push(s); else hv.push(s);
   }
+  const signs = findArrows({ obl, hv, tris: p.tris, u }), flags = [...(p.flags || []), ...signs.flags];
+  if (signs.used.size) { obl = obl.filter(s => !signs.used.has(s)); hv = hv.filter(s => !signs.used.has(s)); }
   // ---- 2. Vòng tròn nhỏ = cực đấu dây (hub), vòng tròn lớn và hình chữ nhật = thân thiết bị ----
   const hubs = [], bodies = [];
   const inner = innerTextIndex(p.texts, u);
@@ -42,13 +45,15 @@ export function analyze(p, opt = {}) {
   lines = big.lines;
   const split = splitCells(rects, lines, u, W, H);
   lines = split.lines;
+  let border = null;
   for (const r of [...rects, ...split.cells]) {
     const w = r.box[2] - r.box[0], h = r.box[3] - r.box[1];
     if (Math.min(w, h) < 0.35 * u) continue;
-    if (w > 0.9 * W && h > 0.7 * H) continue; // khung bản vẽ
+    if (w > 0.9 * W && h > 0.7 * H) { if (!border || w * h < (border[2] - border[0]) * (border[3] - border[1])) border = r.box; continue; } // khung bản vẽ
     if (Math.max(w, h) <= 1.35 * u && Math.min(w, h) > 0.6 * Math.max(w, h)) hubs.push({ x: (r.box[0] + r.box[2]) / 2, y: (r.box[1] + r.box[3]) / 2, r: Math.max(w, h) / 2, sq: r.box, txt: '', ends: [] });
     else bodies.push({ shape: 'r', box: r.box, pins: [], cell: !!r.cell });
   }
+  for (const f of flags) bodies.push({ shape: 'r', box: f.box, pins: [], flag: true });
   // Hub trùng nhau (vẽ hai vòng) -> giữ một
   hubs.sort((a, b) => b.r - a.r);
   for (let i = 0; i < hubs.length; i++) for (let j = hubs.length - 1; j > i; j--) if (hyp(hubs[i].x - hubs[j].x, hubs[i].y - hubs[j].y) < 0.6 * hubs[i].r) { hubs[i].txt ||= hubs[j].txt; hubs.splice(j, 1); }
@@ -210,7 +215,7 @@ export function analyze(p, opt = {}) {
   for (const w of windings) addEl({ type: 'winding', pins: w.ends.map(q => ({ n: nodeAt(q[0], q[1], 0.3 * u) })), box: w.box, links: [[0, 1]] });
   classifyBodies({ bodies, addEl, nodes, u, inner });
 
-  return finish({ p, u, nodes, edges, elements, hubs, bodies, cond, dashed, ends, L, J, nodeAt });
+  return finish({ p, u, border, nodes, edges, elements, hubs, bodies, cond, dashed, ends, L, J, nodeAt, tris: [...p.tris, ...signs.arrows] });
 }
 
 const polyLen = pts => { let l = 0; for (let i = 1; i < pts.length; i++) l += hyp(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return l; };
@@ -626,6 +631,7 @@ function classifyBodies({ bodies, addEl, nodes, u, inner }) {
     if (!pins.length) continue;
     const txt = b.small ? inner(b.box[0] + b.w / 2, b.box[1] + b.h / 2, Math.min(b.w, b.h) / 2) : '';
     let type = 'device', links = null, box2 = false; // box2: chưa chắc là cuộn dây, điện trở hay cầu chì
+    if (b.flag) { b.el = addEl({ type, pins, box, txt, links: pins.length === 2 ? [[0, 1]] : [], big: false, inner: 0, flag: true }).id; continue; }
     // ô vuông nhỏ ghi số chân, nằm trong hoặc sát mép hộp thiết bị lớn: là chân của thiết bị đó
     const host = b.shape === 'r' && Math.max(b.w, b.h) <= 4.2 * u && /^(?:[A-Z]{0,3}\d{0,3}[A-Z]?|[+\-~]|PE|[A-Z]{1,2}[+\-]?)$/i.test(txt)
       ? bodies.findIndex(c => {
@@ -682,7 +688,7 @@ function classifyBodies({ bodies, addEl, nodes, u, inner }) {
 }
 
 /** Nối khe hở nhỏ thẳng hàng, tính lưới điện (net) và trả kết quả. */
-function finish({ p, u, nodes, edges, elements, hubs, bodies, cond, dashed, ends, L, J, nodeAt }) {
+function finish({ p, u, border, nodes, edges, elements, hubs, bodies, cond, dashed, ends, L, J, nodeAt, tris }) {
   const deg = new Int32Array(nodes.length);
   for (const e of edges) { deg[e.a]++; deg[e.b]++; }
   const elPin = new Uint8Array(nodes.length);
@@ -725,8 +731,8 @@ function finish({ p, u, nodes, edges, elements, hubs, bodies, cond, dashed, ends
     else {
       // dây bị ngắt để viết số hiệu dây vào giữa
       const box = [Math.min(e.x, best.q.x), Math.min(e.y, best.q.y), Math.max(e.x, best.q.x), Math.max(e.y, best.q.y)];
-      let cover = 0;
-      for (const k of tg.query(box[0] - 0.1 * u, box[1] - 0.1 * u, box[2] + 0.1 * u, box[3] + 0.1 * u)) {
+      let cover = 0; const arrow = tris.some(t => [e, best.q].some(z => distPointBox(z.x, z.y, t.box) < 0.35 * u) && Math.max(t.box[2] - t.box[0], t.box[3] - t.box[1]) < 4 * u); // đầu dây có mũi tên: dây sang tờ khác, không phải dây bị ngắt
+      if (!arrow) for (const k of tg.query(box[0] - 0.1 * u, box[1] - 0.1 * u, box[2] + 0.1 * u, box[3] + 0.1 * u)) {
         const t = p.texts[k];
         const mid = e.dx ? Math.abs(t.cy - e.y) : Math.abs(t.cx - e.x);
         if (mid > 0.45 * t.h) continue;
@@ -744,7 +750,7 @@ function finish({ p, u, nodes, edges, elements, hubs, bodies, cond, dashed, ends
   for (const e of edges) ds.union(e.a, e.b);
   const map = new Map();
   nodes.forEach((n, i) => { const r = ds.find(i); if (!map.has(r)) map.set(r, map.size); n.net = map.get(r); });
-  return { w: p.w, h: p.h, u, nodes, edges, elements, nets: map.size, texts: p.texts, dashed, frames: dashFrames(p.rects, dashed, u), tris: p.tris, bodies: bodies.map(b => ({ box: b.box, shape: b.shape, small: b.small, el: b.el ?? -1 })) };
+  return { w: p.w, h: p.h, u, border, nodes, edges, elements, nets: map.size, texts: p.texts, dashed, frames: dashFrames(p.rects, dashed, u), tris, bodies: bodies.map(b => ({ box: b.box, shape: b.shape, small: b.small, el: b.el ?? -1 })) };
 }
 
 /** Khung nét đứt: hình chữ nhật vẽ liền, hoặc ghép từ bốn cạnh nét đứt rời. */

@@ -1,7 +1,8 @@
 // Vẽ trang có cấu trúc thô (DXF, bản vẽ mẫu) lên canvas, và vẽ lớp đánh dấu đường mạch.
 import { hyp } from '../core/geom.js';
+import { refBox } from '../core/model.js';
 
-export const INK = { feed: '#e6261f', back: '#0a5cff', other: '#f29a96', warn: '#ffb400', dark: '#0b0b0c' };
+export const INK = { feed: '#e6261f', back: '#0a5cff', other: '#f29a96', warn: '#ffb400', dark: '#0b0b0c', page: '#6d28d9' };
 
 /** Gom nét cùng kiểu vào một Path2D để vẽ nhanh. */
 function compile(raw) {
@@ -88,6 +89,7 @@ export function paintTrace(c, t, p, o) {
   const local = i => (M.edges[i].src ?? i) - base; // đoạn dây trên trang ứng với đoạn trong mô hình (có thể đã tách tại chỗ ghi số dây)
   for (const r of paths) { for (const s of r.steps) if (s.p === p) for (const id of s.els || (s.el != null ? [s.el] : [])) elOn.add(M.els[id].local); for (const g of r.segs) if (g.p === p) for (const e of g.edges) { edOn.add(local(e.i)); ndOn.add(e.from - N0); ndOn.add(e.to - N0); } }
   const labels = an.texts.filter(x => x.on && ((x.on.e !== undefined && elOn.has(x.on.e)) || (x.on.edge !== undefined && edOn.has(x.on.edge)) || (x.on.n !== undefined && ndOn.has(x.on.n)))).map(x => x.box);
+  for (const r of paths) for (const s of r.steps) if (s.kind === 'jump' && s.ref !== undefined) for (const q of [M.refs[s.ref], M.refs[M.refs[s.ref].to?.ref]]) if (q?.p === p) labels.push(refBox(M, q)); // chữ chỉ sang trang trên đường mạch
   c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
   if (paths.length) {
     // làm mờ bản vẽ, chừa vùng quanh đường mạch và phần tử trên đường
@@ -145,6 +147,7 @@ export function paintTrace(c, t, p, o) {
   if (cur && act.s) {
     const s = act.s, color = cur === back ? INK.back : o.color || INK.feed;
     if (s.kind === 'seg') { for (const i of [s.seg, ...(s.more || [])]) { const g = cur.segs[i]; if (g.p !== p) continue; poly(c, P(g), t); c.strokeStyle = INK.warn; c.globalAlpha = 0.55; c.lineWidth = lw + 12; c.stroke(); c.globalAlpha = 1; c.strokeStyle = '#fff'; c.lineWidth = lw + 4; c.stroke(); c.strokeStyle = color; c.lineWidth = lw + 1; c.stroke(); } }
+    else if (s.kind === 'jump') { for (const n of [s.na, s.nb]) { const q = M.nodes[n]; if (q.p !== p) continue; c.beginPath(); c.arc(q.x * t.s + t.x, q.y * t.s + t.y, Math.max(12, 1.6 * k), 0, 7); c.strokeStyle = INK.warn; c.lineWidth = 5; c.stroke(); } }
     else if (s.p === p) { const ids = s.els || (s.el != null ? [s.el] : []); if (ids.length) for (const id of ids) { boxPath(c, M.els[id].box, t, Math.max(8, 1.2 * k)); c.strokeStyle = INK.warn; c.lineWidth = 5; c.stroke(); } else { c.beginPath(); c.arc(s.x * t.s + t.x, s.y * t.s + t.y, Math.max(12, 1.6 * k), 0, 7); c.strokeStyle = INK.warn; c.lineWidth = 5; c.stroke(); } }
   }
   // số thứ tự đoạn, mũi tên chỉ chiều đi từ nguồn
@@ -190,4 +193,48 @@ export function paintNets(c, t, p, M) {
   for (const e of M.els) { if (e.p !== p || e.type === 'textgap') continue; boxPath(c, e.box, t, 2); c.strokeStyle = e.userTag ? INK.back : 'rgba(11,11,12,.55)'; c.lineWidth = e.userTag ? 2.5 : 1; c.stroke(); }
   for (const s of M.sources || []) if (s.p === p) { c.beginPath(); c.arc(s.x * t.s + t.x, s.y * t.s + t.y, Math.max(6, 0.8 * an.u * t.s), 0, 7); c.fillStyle = /[-N]/.test(s.pol) ? INK.back : s.pol === 'E' ? '#00a05a' : INK.feed; c.globalAlpha = 0.8; c.fill(); c.globalAlpha = 1; }
   c.restore();
+}
+
+/** Đánh dấu các chữ chỉ sang tờ khác để biết chỗ nào bấm được. hot: các tham chiếu nằm trên đường mạch đang xem. */
+export function paintRefs(c, t, p, M, hot) {
+  const an = M.pages[p]; if (!an) return;
+  const k = an.u * t.s, m = Math.max(1.5, 0.2 * k);
+  const one = (box, color, a, dash) => { boxPath(c, box, t, m); c.globalAlpha = 0.13 * a; c.fillStyle = color; c.fill(); c.globalAlpha = a; c.strokeStyle = color; c.lineWidth = Math.max(1.1, Math.min(2.2, 0.15 * k)); c.setLineDash(dash ? [4, 3] : []); c.stroke(); };
+  c.save();
+  for (const q of M.X.marks[p]) one(an.texts[q.t].box, INK.page, hot ? 0.3 : 0.55);
+  const seen = new Set();
+  for (const r of M.refs) { if (r.p !== p || seen.has(r.t[0])) continue; seen.add(r.t[0]); one(refBox(M, r), r.to ? INK.page : INK.warn, hot && !hot.has(r.id) ? 0.4 : 1, !r.to || !r.sure && !r.hand); }
+  c.restore();
+}
+
+/** Vùng ô lưới được chỉ tới khi chưa biết đích xác đầu dây nào. */
+export function paintZone(c, t, b) {
+  c.save(); boxPath(c, b, t, 0); c.fillStyle = 'rgba(255,180,0,.12)'; c.fill(); c.strokeStyle = INK.warn; c.lineWidth = 3; c.setLineDash([9, 6]); c.stroke(); c.restore();
+}
+
+/**
+ * Nhãn "Sang trang 5" ở đầu dây mà đường mạch r đi sang tờ khác. Trả về vùng bấm của từng nhãn: { box, s } theo điểm màn hình.
+ */
+export function paintJumps(c, t, p, M, r, { font, W, H }) {
+  const an = M.pages[p], out = []; if (!an) return out;
+  const scr = b => [b[0] * t.s + t.x, b[1] * t.s + t.y, b[2] * t.s + t.x, b[3] * t.s + t.y], k = an.u * t.s, wires = [], hit = (a, b, m) => a[0] < b[2] + m && a[2] > b[0] - m && a[1] < b[3] + m && a[3] > b[1] - m;
+  for (const g of r.segs) if (g.p === p) { const q = segPoints(M, g); for (let i = 1; i < q.length; i++) wires.push(scr([Math.min(q[i][0], q[i - 1][0]), Math.min(q[i][1], q[i - 1][1]), Math.max(q[i][0], q[i - 1][0]), Math.max(q[i][1], q[i - 1][1])])); }
+  c.save(); c.font = `600 13px ${font}`; c.textAlign = 'left'; c.textBaseline = 'middle';
+  for (const s of r.steps) {
+    if (s.kind !== 'jump' || s.p === s.from) continue;
+    for (const [n, away, go] of [[s.nb, s.p, 1], [s.na, s.from, 0]]) {
+      const N = M.nodes[n]; if (N.p !== p) continue;
+      const word = `${go ? 'Sang' : 'Từ'} trang ${away + 1}`, w = c.measureText(word).width + 32, h = 26, ref = M.refs.find(z => z.n === n && (z.id === s.ref || z.to?.ref === s.ref)), x = N.x * t.s + t.x, y = N.y * t.s + t.y;
+      if (x < 0 || y < 0 || x > W || y > H) continue;
+      const a = ref ? scr(refBox(M, ref)) : [x - 0.8 * k, y - 0.8 * k, x + 0.8 * k, y + 0.8 * k], my = (a[1] + a[3]) / 2, mx = (a[0] + a[2]) / 2, L = [];
+      for (const d of [8, 24]) L.push([a[2] + d, my - h / 2], [a[0] - d - w, my - h / 2], [mx - w / 2, a[3] + d], [mx - w / 2, a[1] - d - h], [a[2] - w + 4, a[3] + d], [a[0] - 4, a[3] + d], [a[2] - w + 4, a[1] - d - h], [a[0] - 4, a[1] - d - h]);
+      let best = null, bc = Infinity;
+      L.forEach(([X, Y], i) => { const b = [X, Y, X + w, Y + h]; let v = i * 0.01; if (X < 2 || Y < 2 || X + w > W - 2 || Y + h > H - 2) v += 20; for (const o of out) if (hit(b, o.box, 3)) v += 9; for (const z of wires) if (hit(b, z, 2)) v += 2; if (k > 4) for (const q of an.texts) if (hit(b, scr(q.box), 0)) v += 0.4; if (v < bc) { bc = v; best = b; } });
+      c.beginPath(); c.roundRect ? c.roundRect(best[0], best[1], w, h, 8) : c.rect(best[0], best[1], w, h); c.fillStyle = INK.page; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke();
+      c.fillStyle = '#fff'; c.fillText(word, best[0] + (go ? 10 : 22), best[1] + h / 2 + 0.5);
+      const ax = go ? best[2] - 12 : best[0] + 12, d = go ? 1 : -1; c.beginPath(); c.moveTo(ax - 2.5 * d, best[1] + h / 2 - 4); c.lineTo(ax + 2 * d, best[1] + h / 2); c.lineTo(ax - 2.5 * d, best[1] + h / 2 + 4); c.lineWidth = 2; c.stroke();
+      out.push({ box: best, s });
+    }
+  }
+  c.restore(); return out;
 }

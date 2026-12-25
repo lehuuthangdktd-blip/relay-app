@@ -82,7 +82,7 @@ export function components(b, w, h, val, eight) {
 
 /**
  * Tìm đoạn thẳng ngang (hoặc dọc) dài tối thiểu Lmin. Gom các dải mực ở những hàng kề nhau.
- * Trả về { a, b, c0, c1 }: chạy từ a đến b, bề dày từ hàng c0 đến c1.
+ * Trả về { a, b, c0, c1, gaps }: chạy từ a đến b, bề dày từ hàng c0 đến c1, gaps là số chỗ hở trên mỗi điểm ảnh ở hàng liền nhất.
  */
 export function runsToLines(b, w, h, vertical, Lmin, sw, maxT) {
   const N = vertical ? w : h, M = vertical ? h : w, at = vertical ? (r, k) => b[k * w + r] : (r, k) => b[r * w + k];
@@ -90,12 +90,12 @@ export function runsToLines(b, w, h, vertical, Lmin, sw, maxT) {
   let prev = []; const segs = [];
   for (let r = 0; r < N; r++) {
     const cur = [];
-    let s = -1, last = -1;
+    let s = -1, last = -1, n = 0;
     for (let k = 0; k < M; k++) {
-      if (at(r, k)) { if (s < 0) s = k; last = k; }
-      else if (s >= 0 && k - last > gapMax) { if (last - s + 1 >= Lmin) cur.push({ s, e: last, g: null }); s = -1; }
+      if (at(r, k)) { if (s < 0) { s = k; n = 0; } else if (k > last + 1) n++; last = k; }
+      else if (s >= 0 && k - last > gapMax) { if (last - s + 1 >= Lmin) cur.push({ s, e: last, n, g: null }); s = -1; }
     }
-    if (s >= 0 && last - s + 1 >= Lmin) cur.push({ s, e: last, g: null });
+    if (s >= 0 && last - s + 1 >= Lmin) cur.push({ s, e: last, n, g: null });
     for (const q of cur) {
       for (const p of prev) {
         if (p.e < q.s || p.s > q.e) continue;
@@ -104,7 +104,7 @@ export function runsToLines(b, w, h, vertical, Lmin, sw, maxT) {
       }
       if (!q.g) { q.g = { rows: [] }; segs.push(q.g); }
       let g = q.g; while (g.up) g = g.up;
-      g.rows.push([r, q.s, q.e]); q.g = g;
+      g.rows.push([r, q.s, q.e, q.n]); q.g = g;
     }
     prev = cur;
   }
@@ -116,7 +116,8 @@ export function runsToLines(b, w, h, vertical, Lmin, sw, maxT) {
     const len = e - a + 1, thick = sum / len;
     if (thick > maxT || thick > len * 0.5) continue; // mảng đặc, không phải nét
     // đường hơi nghiêng: lấy tâm ở hai đầu để biết độ lệch
-    out.push({ a, b: e, c: wsum / sum, c0, c1, thick, rows: g.rows });
+    let gaps = Infinity; for (const [, s, t, n] of g.rows) if (t - s + 1 > 0.5 * len) gaps = Math.min(gaps, n / (t - s + 1));
+    out.push({ a, b: e, c: wsum / sum, c0, c1, thick, gaps: gaps === Infinity ? 0 : gaps, rows: g.rows });
   }
   return out;
 }
@@ -133,12 +134,12 @@ export function vectorize(b0, w, h, { boxes = [], unit = 0 } = {}) {
   // Xóa chữ, nhưng giữ lại dây dẫn chạy xuyên qua hoặc chạy sát ô chữ (dải mực dài hơn hẳn nét chữ)
   for (const [bx0, by0, bx1, by1] of boxes) {
     const x0 = Math.max(0, Math.floor(bx0)), y0 = Math.max(0, Math.floor(by0)), x1 = Math.min(w - 1, Math.ceil(bx1)), y1 = Math.min(h - 1, Math.ceil(by1));
-    const lim = 1.3 * Math.min(x1 - x0, y1 - y0), kill = [];
+    const lim = 1.3 * Math.min(x1 - x0, y1 - y0), lone = y1 - y0 > 1.3 * (x1 - x0) && y1 - y0 < 2.2 * u, kill = []; // lone: một chữ hẹp đứng riêng như số 1, nét dọc dài bằng cả ô chữ vẫn là chữ
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const i = y * w + x; if (!b0[i]) continue;
-      let t = y, d = y, l = x, r = x; while (t > 0 && y - t <= lim && b0[(t - 1) * w + x]) t--; while (d < h - 1 && d - t <= lim && b0[(d + 1) * w + x]) d++;
+      let t = y, d = y, l = x, r = x; while (t > 0 && (y - t <= lim || lone && t >= y0) && b0[(t - 1) * w + x]) t--; while (d < h - 1 && (d - t <= lim || lone && d <= y1) && b0[(d + 1) * w + x]) d++;
       while (l > 0 && x - l <= lim && b0[y * w + l - 1]) l--; while (r < w - 1 && r - l <= lim && b0[y * w + r + 1]) r++;
-      if (d - t <= lim && r - l <= lim) kill.push(i);
+      if ((d - t <= lim || lone && t >= y0 - 1 && d <= y1 + 1) && r - l <= lim) kill.push(i);
     }
     for (const i of kill) b[i] = 0;
   }
@@ -157,7 +158,10 @@ export function vectorize(b0, w, h, { boxes = [], unit = 0 } = {}) {
     if (S > 3.2 * u) continue;
     const fill = sumBox(x0, y0, x1, y1) / (bw * bh);
     if (fill > 0.35) solid.push([x0, y0, x1, y1]);
-    if (S <= 1.25 * u && Math.min(bw, bh) >= 0.62 * S && fill > 0.68) blobs.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: (bw + bh) / 4 });
+    if (S <= 1.25 * u && Math.min(bw, bh) >= 0.62 * S && fill > 0.68) {
+      const head = stubArrow(b, w, h, [x0, y0, x1, y1], k, sw);
+      if (head) paths.push({ pts: head, closed: true, curve: false, stroke: false, fill: true, lw: 0, dash: false }); else blobs.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: (bw + bh) / 4 });
+    }
     else if (S >= 0.6 * u && S <= 3.2 * u && fill > 0.35 && fill < 0.95) paths.push({ pts: arrowPts(b, w, x0, y0, x1, y1), closed: true, curve: false, stroke: false, fill: true, lw: 0, dash: false });
   }
 
@@ -226,6 +230,7 @@ export function vectorize(b0, w, h, { boxes = [], unit = 0 } = {}) {
   };
   tick(vs, hs, true); tick(hs, vs, false);
   snapLines(hs, vs, blobs, circles, sw, u);
+  squareTips(obl, hs, vs, u);
   for (const l of hs) if (l.b - l.a > 0.8 * sw) line(l.a, l.c, l.b, l.c, l.t);
   for (const l of vs) if (l.b - l.a > 0.8 * sw) line(l.c, l.a, l.c, l.b, l.t);
   // nét xiên bị nét khác cắt ngang làm đứt (dấu X trong đèn): nối lại khi hai mẩu thẳng hàng và chỗ hở có mực
@@ -279,6 +284,25 @@ function splitStrokes(b, w, c, sw, u) {
 }
 
 /** Đưa các đầu mút về đúng giao điểm, gom các nét thẳng hàng, để sai số vài điểm ảnh không làm đứt mạch. */
+/**
+ * Khung mũi tên ghi số tờ: hai nét xiên chụm đầu, nối tiếp hai cạnh song song. Ảnh scan làm các góc lệch nhau vài điểm ảnh,
+ * nắn lại cho khép kín để khung được nhận ra là một ký hiệu, không bị coi là dây.
+ */
+function squareTips(obl, hs, vs, u) {
+  const near = 0.6 * u, S = obl.filter(s => { const L = Math.hypot(s[2] - s[0], s[3] - s[1]); return L > 0.5 * u && L < 5 * u; });
+  for (let i = 0; i < S.length; i++) for (let j = i + 1; j < S.length; j++) for (const a of [0, 2]) for (const c of [0, 2]) {
+    const p = S[i], q = S[j]; if (Math.hypot(p[a] - q[c], p[a + 1] - q[c + 1]) > near) continue;
+    for (const [ls, k] of [[hs, 0], [vs, 1]]) { // k = 0: hai cạnh nằm ngang
+      const A = [p[2 - a], p[3 - a]], B = [q[2 - c], q[3 - c]], tip = (p[a + k] + q[c + k]) / 2, dir = Math.sign(tip - (A[k] + B[k]) / 2), end = dir > 0 ? 'b' : 'a';
+      const side = P => ls.filter(l => Math.abs(l.c - P[1 - k]) < 0.4 * u && Math.abs(l[end] - P[k]) < near && l.b - l.a > u).sort((x, y) => Math.abs(x.c - P[1 - k]) - Math.abs(y.c - P[1 - k]))[0], x = side(A), y = side(B);
+      if (!x || !y || x === y) continue;
+      const th = Math.abs(x.c - y.c), mid = (x.c + y.c) / 2, at = (x[end] + y[end]) / 2; if (th < 1.1 * u || th > 7 * u || Math.abs((p[a + 1 - k] + q[c + 1 - k]) / 2 - mid) > 0.25 * th || (tip - at) * dir < 0.15 * th) continue;
+      const put = (s, m, l) => { const T = k ? [mid, tip] : [tip, mid], E = k ? [l.c, at] : [at, l.c]; s[m] = T[0]; s[m + 1] = T[1]; s[2 - m] = E[0]; s[3 - m] = E[1]; };
+      x[end] = y[end] = at; put(p, a, x); put(q, c, y);
+    }
+  }
+}
+
 function snapLines(hs, vs, dots, circles, sw, u) {
   const t = 1.25 * sw + 2;
   for (const ls of [hs, vs]) { // các nét lệch nhau dưới một điểm ảnh rưỡi coi là thẳng hàng
@@ -299,6 +323,11 @@ function snapLines(hs, vs, dots, circles, sw, u) {
     const H = hs.filter(l => Math.abs(l.c - d.y) <= d.r + 1 && l.a <= d.x + d.r && l.b >= d.x - d.r).sort((p, q) => Math.abs(p.c - d.y) - Math.abs(q.c - d.y))[0], V = vs.filter(l => Math.abs(l.c - d.x) <= d.r + 1 && l.a <= d.y + d.r && l.b >= d.y - d.r).sort((p, q) => Math.abs(p.c - d.x) - Math.abs(q.c - d.x))[0];
     if (H) d.y = H.c; if (V) d.x = V.c;
   }
+  // xóa vòng tròn làm cụt mất một đoạn dây: kéo đầu dây lại đúng mép vòng
+  for (const c of circles) for (const [ls, p, q] of [[hs, c.y, c.x], [vs, c.x, c.y]]) for (const l of ls) {
+    const off = Math.abs(l.c - p); if (off > 0.7 * c.r || c.r < 0.6 * u) continue; const g = Math.sqrt(c.r * c.r - off * off), lim = 1.6 * sw + 3;
+    if (l.b < q - g && l.b > q - g - lim) l.b = q - g; if (l.a > q + g && l.a < q + g + lim) l.a = q + g;
+  }
   // tâm cực đấu dây về đúng trục dây đi vào
   for (const c of circles) {
     if (c.r > 1.2 * u) continue;
@@ -318,6 +347,26 @@ function arrowPts(b, w, x0, y0, x1, y1) {
   if (m === R) return [[x1, y0], [x1, y1], [x0, cy]];
   if (m === T) return [[x0, y0], [x1, y0], [cx, y1]];
   return [[x0, y1], [x1, y1], [cx, y0]];
+}
+
+/**
+ * Đầu mũi tên đặc, ngắn, ở cuối dây nhìn gần giống chấm nối. Chấm tròn thì hai bên cân nhau, mũi tên thì dày dần về một phía.
+ * Chỉ xét chỗ có đúng một dây đi ra: chấm nối thật có từ hai dây trở lên, nhầm chấm nối thành mũi tên sẽ làm đứt mạch.
+ */
+export function stubArrow(b, w, h, [x0, y0, x1, y1], k, sw) {
+  const X0 = x0 - k - 1, Y0 = y0 - k - 1, X1 = x1 + k, Y1 = y1 + k; if (X0 < 1 || Y0 < 1 || X1 > w - 2 || Y1 > h - 2) return null;
+  const frame = []; for (let x = X0; x < X1; x++) frame.push(b[Y0 * w + x]); for (let y = Y0; y < Y1; y++) frame.push(b[y * w + X1]); for (let x = X1; x > X0; x--) frame.push(b[Y1 * w + x]); for (let y = Y1; y > Y0; y--) frame.push(b[y * w + X0]);
+  let runs = 0; for (let i = 0; i < frame.length; i++) if (frame[i] && !frame[(i || frame.length) - 1]) runs++; if (runs !== 1) return null;
+  /** Bề dày mực theo từng lát cắt ngang trục, tính từ lát giữa ra hai bên. */
+  const skew = v => {
+    const lo = v ? Y0 : X0, hi = v ? Y1 : X1, c = Math.round(v ? (x0 + x1 - 1) / 2 : (y0 + y1 - 1) / 2), at = (t, q) => b[v ? t * w + q : q * w + t], from = v ? X0 : Y0, to = v ? X1 : Y1; let n = 0, m = 0, a = -1, z = -1;
+    for (let t = lo; t <= hi; t++) { if (!at(t, c)) continue; let p = c, q = c; while (p > from && at(t, p - 1)) p--; while (q < to && at(t, q + 1)) q++; const e = q - p + 1 - 1.4 * sw; if (e <= 0) continue; n += e; m += e * t; if (a < 0) a = t; z = t; }
+    return n && z > a ? { s: (m / n - (a + z) / 2) / (z - a + 1), a, z: z + 1 } : { s: 0 };
+  };
+  const H = skew(false), V = skew(true), o = Math.abs(H.s) >= Math.abs(V.s) ? H : V;
+  if (Math.abs(o.s) < 0.08 || Math.abs(H.s + V.s - o.s) > 0.6 * Math.abs(o.s)) return null;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, [base, tip] = o.s < 0 ? [o.a, o.z] : [o.z, o.a];
+  return o === H ? [[base, y0], [base, y1], [tip, cy]] : [[x0, base], [x1, base], [cx, tip]];
 }
 
 /** Chiều cao chữ điển hình, ước lượng từ các mảng mực nhỏ rời nhau. */

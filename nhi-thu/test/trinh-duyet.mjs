@@ -7,6 +7,8 @@ import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { warp } from '../src/core/flat.js';
+import { dxfOf } from './chung.mjs';
+import { sheetsOf } from './kieu-trang.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const ROOT = join(import.meta.dirname, '..'), MAU = join(ROOT, 'mau'), html = readFileSync(join(ROOT, 'index.html'));
@@ -32,7 +34,73 @@ const still = p => p.waitForTimeout(450);
 /** Màu của lớp đánh dấu tại một điểm trên bản vẽ. */
 const ink = (p, x, y) => p.evaluate(([x, y]) => { const o = document.getElementById('over'), t = nhiThu.V.t, k = o.width / o.clientWidth, c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); c.drawImage(o, -Math.round((x * t.s + t.x) * k), -Math.round((y * t.s + t.y) * k)); return [...c.getImageData(0, 0, 1, 1).data]; }, [x, y]);
 
+/** Mở bộ 3 tờ vẽ theo một kiểu ghi chuyển trang; one: mỗi tờ một file. */
+async function openStyle(p, style, { one, name = 'kieu.dxf' } = {}) {
+  const l = sheetsOf(style), files = one ? l.map((r, i) => [one(i), dxfOf([r])]) : [[name, dxfOf(l)]];
+  await p.evaluate(f => { nhiThu.S.doc.cu = true; nhiThu.openList(f.map(([name, s]) => ({ name, bytes: Uint8Array.from(s, c => c.charCodeAt(0)) }))); }, files);
+  await p.waitForFunction(() => nhiThu.S.doc && !nhiThu.S.doc.cu && !nhiThu.S.busy, null, { timeout: 30000 }); await p.waitForTimeout(150);
+}
+/** Chạm vào chữ s trên trang p (tính từ 0), k là chữ thứ mấy tính từ trên xuống. */
+async function tapText(p, page, s, k = 0) {
+  const q = await p.evaluate(([page, s, k]) => { const S = nhiThu.S, t = S.M.pages[page].texts.filter(t => t.s === s).sort((a, b) => a.cy - b.cy)[k]; return S.page === page && t ? [t.cx, t.cy] : null; }, [page, s, k]); assert.ok(q, `không thấy chữ ${s} ở trang ${page + 1}`);
+  await p.click('#zf'); await still(p); const [x, y] = await at(p, ...q); if (p.phone) await p.touchscreen.tap(x, y); else await p.mouse.click(x, y); await still(p);
+}
+const goPage = async (p, i) => { while ((await p.evaluate(() => nhiThu.S.page)) < i) await p.click('#px'); while ((await p.evaluate(() => nhiThu.S.page)) > i) await p.click('#pp'); };
+const linked = p => p.evaluate(() => [nhiThu.S.M.refs.filter(r => r.to).length, nhiThu.S.M.refs.length]), page = p => p.evaluate(() => nhiThu.S.page), says = (p, id) => p.locator(id).innerText();
+
 const T = {
+  async 'chuyển trang: chạm chữ để sang đầu dây bên kia, đi theo đường mạch, quay lại đúng chỗ'() {
+    const p = await open(); assert.deepEqual(await linked(p), [10, 10]);
+    // đang xem đường mạch: chạm chữ trên đường thì đi tiếp theo đường đó
+    await p.getByRole('button', { name: /^Nhánh 3/ }).click(); await still(p); await tapText(p, 0, '101/2.1'); assert.equal(await page(p), 1); assert.equal(await p.locator('.run li.on b').innerText(), 'Sang trang 2'); assert.equal((await feeds(p)).length, 3);
+    const back = p.getByRole('button', { name: 'Về trang 1' }); await back.click(); await still(p); assert.equal(await page(p), 0); assert.equal(await p.locator('#ret').isVisible(), false);
+    // nhãn "Sang trang 2" vẽ cạnh đầu dây cũng bấm được
+    const z = await p.evaluate(() => nhiThu.S.pills.map(z => z.box)[0]), o = await p.locator('#over').boundingBox(); await p.mouse.click(o.x + (z[0] + z[2]) / 2, o.y + (z[1] + z[3]) / 2); await still(p); assert.equal(await page(p), 1);
+    // không ở trên đường mạch: mở bảng hai đầu dây
+    await goPage(p, 0); await tapText(p, 0, '102/2.1'); assert.equal(await page(p), 1); assert.match(await says(p, '#body'), /Trang 1, ô F8\s+ghi 102\/2\.1\s+Trang 2, ô F1\s+ghi 102\/1\.8\s+Hai tờ chỉ qua lại nhau/);
+    const v = await p.evaluate(() => { const r = nhiThu.S.M.refs.find(r => r.text === '102/1.8'), t = nhiThu.V.t; return [r.x * t.s + t.x, r.y * t.s + t.y, nhiThu.V.W, nhiThu.V.H]; }); assert.ok(v[0] > 0 && v[0] < v[2] && v[1] > 0 && v[1] < v[3], 'đầu dây bên kia phải nằm trong khung nhìn');
+    await p.click('#prev'); await still(p); assert.equal(await page(p), 0); await p.click('#next'); await still(p); assert.equal(await page(p), 1);
+    await p.getByRole('button', { name: 'Dò mạch đến đây' }).click(); await still(p); assert.match((await feeds(p)).join() + (await p.evaluate(() => nhiThu.S.res.back.map(b => b.source.s).join())), /-110VDC/); await p.getByRole('button', { name: 'Quay lại' }).click(); assert.equal(await p.locator('#body h2').innerText(), '102/2.1');
+    return p;
+  },
+  async 'chuyển trang: danh sách, tờ thiếu, bỏ chỗ nối sai, nối tay, hoàn tác'() {
+    // tờ 2 không ghi ngược lại cho dây 133, dây 101 của tờ 2 chỉ sang tờ 7 không có trong file
+    const p = await open(); await openStyle(p, { ref: r => (r.name === '133' && r.page === 1 ? '' : r.name === '101' && r.page === 3 ? 'SH.7' : `SH.${r.page}`) }); assert.deepEqual(await linked(p), [6, 9]);
+    assert.match(await says(p, '#toast'), /Đã nối 6 trên 9 chỗ chuyển trang/); await find(p, 'H1'); await p.click('#more'); await p.getByRole('button', { name: 'Chỗ chuyển trang', exact: true }).click(); await still(p);
+    assert.match(await says(p, '#body'), /Chưa nối được \(3\)[\s\S]*SH\.2\ntrang 1, ô C7, chưa tìm được đầu dây nối tiếp ở trang 2[\s\S]*SH\.7\ntrang 2, ô A8, tờ 7 không có trong file này/);
+    await p.locator('#body').getByRole('button', { name: /^SH\.2\s*trang 1, ô C7/ }).click(); await still(p); assert.equal(await page(p), 0); assert.match(await says(p, '.note.warn'), /Nối tay/);
+    // nối tay: mở sẵn trang 2, chạm vào đầu dây có mũi tên đi về
+    await p.getByRole('button', { name: 'Nối tay' }).click(); await still(p); assert.equal(await page(p), 1); assert.match(await says(p, '#tools'), /đầu dây nối tiếp của chỗ ghi "SH\.2"/);
+    const q = await p.evaluate(() => { const an = nhiThu.S.M.pages[1], l = an.loose.find(l => l.x / an.w > 0.1 && l.y / an.h > 0.4 && l.y / an.h < 0.7); return [l.x, l.y]; }); await p.click('#zf'); await still(p); await p.mouse.click(...(await at(p, ...q))); await still(p);
+    assert.deepEqual(await linked(p), [7, 9]); assert.equal(await p.locator('#tools').isVisible(), false); assert.match(await says(p, '#body'), /nối bằng tay/); await find(p, 'YT1'); assert.equal((await feeds(p)).length, 3);
+    // chỗ nối tự nhận bị sai: bỏ, rồi lấy lại
+    await goPage(p, 0); await tapText(p, 0, 'SH.2', 2); await p.getByRole('button', { name: /^Nối sai/ }).click(); await still(p); assert.deepEqual(await linked(p), [5, 9]); assert.match(await says(p, '#body'), /bỏ bằng tay/i); assert.equal(await p.evaluate(() => nhiThu.S.edits.unlinks.length), 1);
+    await p.click('#more'); await p.getByRole('button', { name: 'Sửa nhận dạng' }).click(); await p.locator('#tools').getByRole('button', { name: 'Hoàn tác' }).click(); assert.deepEqual(await linked(p), [7, 9]);
+    return p;
+  },
+  async 'chuyển trang: kiểu ghi riêng chỉ cần chỉ một chữ; khai báo số tờ; xuất, nhập'() {
+    // trích 3 tờ 11, 12, 13 của một tập lớn, khung tên không ghi số tờ, cả bộ chỉ có một cặp chữ chỉ qua lại nên không đủ dữ kiện để tự hiểu
+    const p = await open(), style = { ref: r => (r.name === '101' && (r.page === 2 && r.col === 1 || r.page === 1) ? 'W' + (r.page + 10) : ''), title: () => {} }, press = async s => { await p.getByRole('button', { name: s, exact: true }).click(); await p.waitForTimeout(150); };
+    await openStyle(p, style); assert.deepEqual(await linked(p), [0, 0]);
+    await p.click('#more'); await press('Chỗ chuyển trang'); assert.match(await says(p, '#body'), /Chưa thấy chữ nào chỉ sang tờ khác/); await press('Số tờ của trang'); await p.fill('#sh', '11'); await press('Áp dụng'); assert.deepEqual(await p.evaluate(() => nhiThu.S.M.sheet), [11, 12, 13]);
+    assert.match(await says(p, '#pn'), /Trang 1\/3\s*tờ 11/);
+    await press('Chỉ thêm một chỗ'); await tapText(p, 0, 'W12'); assert.equal(await p.inputValue('#rn'), '12'); await press('Lưu'); assert.deepEqual(await linked(p), [2, 2]); assert.match(await says(p, '#toast'), /Đã nối thêm 2 chỗ/);
+    await p.locator('#tools').getByRole('button', { name: 'Xong' }).click(); await find(p, 'X2:1'); assert.match((await feeds(p))[0], /^\+110VDC > X1:1 > 1QF > tr2 > X2:1$/);
+    // xuất, xóa bản vẽ đã lưu, mở lại từ đầu rồi nhập
+    await p.click('#more'); const [d] = await Promise.all([p.waitForEvent('download'), press('Xuất phần sửa tay')]), f = join(mkdtempSync(join(tmpdir(), 'nt-')), 'sua.json'); await d.saveAs(f);
+    await p.click('#more'); await press('Xóa mọi bản vẽ đã lưu'); await p.locator('dialog').getByRole('button', { name: 'Xóa', exact: true }).click(); await p.waitForTimeout(200); await openStyle(p, style, { name: 'khac.dxf' }); assert.deepEqual(await linked(p), [0, 0]); await p.setInputFiles('#fixfile', f); await p.waitForTimeout(300); if (await p.locator('dialog[open]').count()) await press('Áp dụng'); assert.deepEqual(await linked(p), [2, 2]);
+    assert.deepEqual(await p.evaluate(() => nhiThu.S.M.sheet), [11, 12, 13]); // chữ bị hiểu nhầm: báo không phải chỗ chuyển trang
+    await p.click('#more'); await press('Chỗ chuyển trang'); await press('Chỉ thêm một chỗ'); await tapText(p, 0, 'W12'); await press('Không chỉ sang tờ nào'); assert.equal((await linked(p))[0], 0); await p.locator('#tools').getByRole('button', { name: 'Hoàn tác' }).click(); assert.deepEqual(await linked(p), [2, 2]);
+    return p;
+  },
+  async 'chuyển trang: mỗi tờ một file, tên file là mã bản vẽ; điện thoại'() {
+    const p = await open({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }); p.phone = true;
+    await openStyle(p, { ref: r => `XEM NT-0${r.page}`, title: () => {} }, { one: i => `NT-0${i + 1}.dxf` }); assert.deepEqual(await linked(p), [10, 10]); await find(p, 'YT1'); assert.equal((await feeds(p)).length, 3);
+    await goPage(p, 0); await tapText(p, 0, 'XEM NT-02', 2); assert.equal(await page(p), 1); assert.match(await says(p, '#now'), /^Trang 2, ô F1/); assert.equal(await p.locator('#panel').evaluate(e => e.classList.contains('open')), false);
+    await p.tap('#prev'); await still(p); assert.equal(await page(p), 0); await p.tap('#next'); await still(p); assert.equal(await page(p), 1); await p.tap('#now'); assert.match(await says(p, '#body'), /Chưa chắc chắn[\s\S]*thứ tự/); await p.tap('#now');
+    const b = await p.locator('#ret').boundingBox(); assert.ok(b && b.height >= 44 && b.x + b.width < 360); await p.tap('#ret'); await still(p); assert.equal(await page(p), 0); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+    return p;
+  },
   async 'bản vẽ mẫu mở sẵn, đi từng đoạn và sang trang'() {
     const p = await open(); assert.equal((await feeds(p)).length, 3); assert.equal(await p.locator('.run li').count(), 17);
     await p.getByRole('button', { name: /^Nhánh 3/ }).click(); const n = await p.evaluate(() => nhiThu.S.res.feed[2].steps.filter(s => s.kind === 'seg').length), pages = new Set();

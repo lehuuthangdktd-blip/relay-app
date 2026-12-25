@@ -63,21 +63,6 @@ export const opposite = p => ({ '+': '-', '-': '+', L: 'N', N: 'L' }[p] || null)
 const POL_NAME = { '+': 'cực dương (+)', '-': 'cực âm (-)', L: 'pha (L)', N: 'trung tính (N)', E: 'tiếp địa' };
 export const polName = p => POL_NAME[p] || '';
 
-/**
- * Tham chiếu sang trang khác: "10-A0", "5/C3", "/5.3", "=A1+S1/12.4", "SH.5", "Trang 5", "Tờ 5".
- * Trả về { page, grid } hoặc null. Dạng dễ nhầm (weak) chỉ dùng khi đứng ở đầu dây hở.
- */
-export function refOf(s) {
-  const n = norm(s).replace(/^[(\[<]+|[)\]>]+$/g, '');
-  let m;
-  if ((m = /^(\d{1,3})[-/.]([A-Z])-?(\d{1,2})$/.exec(n))) return { page: +m[1], row: m[2], col: +m[3] };
-  if ((m = /^[/](\d{1,3})\.(\d{1,2})(?::?([A-Z]))?$/.exec(n))) return { page: +m[1], row: m[3] || null, col: +m[2] };
-  if ((m = /^(?:.*[A-Z0-9+\-])?[/](\d{1,3})\.(\d{1,2})(?::?([A-Z]))?$/.exec(n)) && n.length <= 24) return { page: +m[1], row: m[3] || null, col: +m[2], name: n.slice(0, n.lastIndexOf('/')) };
-  if ((m = /^(?:TO|FROM|DEN|TU|SEE|XEM|->|<-|>|<)?(?:SHEETNO|SHEET|SHT|SH|PAGE|PG|TRANG|TO|BVSO|BV)[.:]?(\d{1,3})(?:[-/.]?([A-Z])?-?(\d{1,2})?)?$/.exec(n))) return { page: +m[1], row: m[2] || null, col: m[3] ? +m[3] : null };
-  if ((m = /^(\d{1,3})[/.](\d{1,2})$/.exec(n))) return { page: +m[1], row: null, col: +m[2], weak: true };
-  return null;
-}
-
 export const looksPin = s => /^(?:[A-Z]{0,2}\d{1,3}[A-Z]?|\d{1,2}[A-Z]{1,2}\d?|[A-Z]{1,3}|[+\-~])$/i.test(s) && s.length <= 5;
 /** Thông số kỹ thuật (điện áp, dòng, tiết diện...) không phải tên thiết bị. */
 export const isRating = s => !/^\s*(?:\d{2}[ab]|(?:52|86|89)[AB])\s*$/.test(s) && (/^\s*\d+(?:[.,]\d+)?\s?kA\s*$/.test(s) || /^(?:[\d.,/xX*+-]+\s?(?:V|KV|A|W|KW|MW|MWP|KWP|MM2|MM²|HZ|VA|KVA|MVA|M|MA|OHM|Ω|MCB|P|S|MS)(?:AC|DC)?|\d+[.,]?\d*A?[-/]\d+[.,]?\d*A|[BCD](?:6|10|13|16|20|25|32|40|50|63)A?|IN=.*|\d+X\d+.*)$/i.test(s.replace(/\s/g, '')));

@@ -1,6 +1,7 @@
 // Gán chữ trên bản vẽ vào đúng đối tượng: tên phần tử, số chân, tên cực đấu dây, số dây, nhãn nguồn, tham chiếu trang.
 import { Grid, DSU, distPointBox, distPointSeg, distBoxBox, hyp } from './geom.js';
-import { norm, key, sourceOf, refOf, looksPin, looksTag, looksWire, wireName, isMeasure, looksAnsi, kindByTag, isResistor, isCoilName } from './labels.js';
+import { readRef } from './refs.js';
+import { norm, key, sourceOf, looksPin, looksTag, looksWire, wireName, isMeasure, looksAnsi, kindByTag, isResistor, isCoilName } from './labels.js';
 
 const STRIP = /^[-=+]*(?:X[A-Z]{0,3}|TB[A-Z]?|TD|JX|[A-Z]?UD|[A-Z]?CD|[A-Z]?ID|[A-Z]?QD|[A-Z]?YD|[A-Z]?KD|[A-Z]?ZD|[A-Z]?PD|[A-Z]?BD|XT|TER)\d{0,3}[A-Z]?\d{0,2}$/i;
 
@@ -11,7 +12,7 @@ export function nameEverything(an) {
   const { elements, nodes, edges, texts, u } = an;
   const grid = pageGrid(an);
   an.grid = grid;
-  texts.forEach((t, i) => { t.i = i; t.n = norm(t.s); t.k = key(t.s); t.use = grid.used.has(i) ? 'grid' : null; t.ref = t.use ? null : refOf(t.s); t.src = t.use ? null : sourceOf(t.s); });
+  texts.forEach((t, i) => { t.i = i; t.n = norm(t.s); t.k = key(t.s); t.use = grid.used.has(i) ? 'grid' : null; t.src = t.use ? null : sourceOf(t.s); t.opt = t.use || !/\d/.test(t.s) ? [] : readRef(t.s); t.ref = t.opt[0]?.sure >= 2 ? t.opt[0] : null; });
   const tg = new Grid(5 * u);
   texts.forEach((t, i) => { if (!t.use) tg.insert(i, ...t.box); });
 
@@ -33,44 +34,53 @@ export function nameEverything(an) {
     // bỏ các nét cụt rất ngắn (vạch ký hiệu)
     const on = e.a === i ? e.b : e.a;
     if ((L < 0.8 * u && deg[on] > 2) || (L < 2.2 * u && pinNode[on])) return;
-    loose.push({ n: i, x: n.x, y: n.y, dx: (n.x - o.x) / L, dy: (n.y - o.y) / L });
+    loose.push({ n: i, x: n.x, y: n.y, dx: (n.x - o.x) / L, dy: (n.y - o.y) / L, bit: L < 1.4 * u && deg[on] === 1 && !pinNode[on] && !hubNode[on] });
   });
   // mũi tên vẽ ở đầu dây: dời điểm nhìn ra ngoài mũi tên
   for (const l of loose) for (const t of an.tris) if (distPointBox(l.x, l.y, t.box) < 0.35 * u && Math.max(t.box[2] - t.box[0], t.box[3] - t.box[1]) < 4 * u) { l.arrow = t; break; }
+  // mẩu nét lẻ hở cả hai đầu, nằm ngay trước một đầu dây thật: gạch ngang, thân của ký tự mũi tên, không phải dây
+  const crumb = l => l.bit && loose.some(q => { const al = (l.x - q.x) * q.dx + (l.y - q.y) * q.dy; return !q.bit && Math.abs((l.x - q.x) * -q.dy + (l.y - q.y) * q.dx) < 0.3 * u && al > 0 && al < 2.6 * u; });
+  const bits = new Set(loose.filter(crumb)); for (let i = loose.length - 1; i >= 0; i--) if (bits.has(loose[i])) loose.splice(i, 1);
   an.loose = loose;
   const lg = new Grid(5 * u);
   loose.forEach((l, i) => lg.insert(i, l.x, l.y, l.x, l.y));
 
+  // Dây cũng có thể kết thúc ở một cực đấu dây, hoặc ở một ký hiệu có chữ bên trong: khung mũi tên, ô, vòng tròn ghi số tờ
+  const ends = loose.map(l => ({ n: l.n, x: l.x, y: l.y, dx: l.dx, dy: l.dy, box: l.arrow ? l.arrow.box : [l.x, l.y, l.x, l.y], arrow: !!l.arrow, el: -1, l }));
+  for (const e of elements) {
+    if (!e.pins.length || e.type === 'textgap' || e.type === 'pinbox' || new Set(e.pins.map(q => nodes[q.n].net)).size > 1) continue;
+    const n = e.pins[0].n, w = e.box[2] - e.box[0], h = e.box[3] - e.box[1]; if (e.type === 'terminal' ? deg[n] > 1 : w > 30 * u || h > 30 * u || Math.min(w, h) > 9 * u) continue;
+    let dx = 0, dy = 0; if (adj[n].length) { const g = edges[adj[n][0]], o = nodes[g.a === n ? g.b : g.a], L = hyp(nodes[n].x - o.x, nodes[n].y - o.y) || 1; dx = (nodes[n].x - o.x) / L; dy = (nodes[n].y - o.y) / L; }
+    ends.push({ n, x: nodes[n].x, y: nodes[n].y, dx, dy, box: e.box, arrow: false, el: e.id, term: e.type === 'terminal', flag: !!e.flag });
+  }
+  const round = new Set((an.bodies || []).filter(b => b.shape === 'c' && b.el >= 0).map(b => b.el)); for (const e of ends) { e.ring = round.has(e.el) && !e.term; e.box1 = e.el >= 0 && elements[e.el].type === 'device' && !elements[e.el].big && elements[e.el].pins.length === 1; }
+  an.sources = []; an.refs = collectRefs(an, ends, tg); an.conns = collectConns(an, ends, tg); an.ends = ends;
+
+  const eg = new Grid(5 * u);
+  edges.forEach((e, i) => { const a = nodes[e.a], b = nodes[e.b]; eg.insertSeg(i, { x1: a.x, y1: a.y, x2: b.x, y2: b.y }, 0.1 * u); });
+  // chỗ người vẽ quen đặt số dây: tính trước để số dây ở sát đầu dây bên cạnh không bị nhận nhầm
+  const isLabel = t => !(t.use || t.strip || t.ref || !(looksWire(t.s) && wireName(t.s) || t.src)); let usual = usualGap(an, texts.filter(t => isLabel(t) && /\d{3}/.test(t.s)), eg);
+  const usualWire = t => (usual[t.dir] == null ? null : wiresBy(an, t, eg).map(c => ({ ...c, e: Math.abs(c.off - usual[t.dir]) })).filter(c => c.e <= 0.35 * u).sort((a, b) => a.e - b.e)[0] || null);
+
   // Nhãn đứng ngay đầu dây hở (tiếp nối hướng dây, hoặc ngay trên/dưới đầu dây)
-  an.xrefs = []; an.sources = [];
   const endPairs = [];
   texts.forEach((t, i) => {
-    if (t.use || (!t.ref && !t.src && (!looksWire(t.s) || isMeasure(t.s) || /^\d{1,2}$/.test(t.n)))) return;
-    const far = t.ref && !t.ref.weak, Q = (far ? 11 : 6) * u;
-    for (const j of lg.query(t.box[0] - Q, t.box[1] - Q, t.box[2] + Q, t.box[3] + Q)) {
-      const l = loose[j];
-      const b = l.arrow ? l.arrow.box : [l.x, l.y, l.x, l.y];
-      const d = distBoxBox(t.box, b);
-      const mx = t.cx - l.x, my = t.cy - l.y, al = mx * l.dx + my * l.dy, la = Math.abs(mx * -l.dy + my * l.dx);
-      const half = Math.abs(l.dx) > 0.7 ? (t.box[3] - t.box[1]) / 2 : (t.box[2] - t.box[0]) / 2;
-      const along = al > 0 && la <= half + 0.8 * u; // chữ nằm trên hướng kéo dài của dây
-      const lim = far ? (along ? (l.arrow ? 10 : 5) * u : (l.arrow ? 2.2 : 1.4) * u) : t.src ? (along ? 4 * u : 1.4 * u) : (along ? 2.2 * u : 0);
-      if (d > lim) continue;
-      endPairs.push({ t: i, l: j, s: d / u + la / u * 0.6 + (along ? 0 : 1) + (t.ref || t.src ? 0 : 1) });
+    if (t.use || (!t.src && (!looksWire(t.s) || isMeasure(t.s) || /^\d{1,2}$/.test(t.n) || usualWire(t)))) return;
+    for (const j of lg.query(t.box[0] - 6 * u, t.box[1] - 6 * u, t.box[2] + 6 * u, t.box[3] + 6 * u)) {
+      const l = loose[j], { d, along, la } = seenFrom(ends[j], t, u), lim = t.src ? (along ? 4 * u : 1.4 * u) : along && !(t.dir === 'v' && Math.abs(l.dx) > 0.7) ? 2.2 * u : 0; // số dây viết đứng ở cuối một dây ngang là của dây đứng bên cạnh
+      if (d <= lim) endPairs.push({ t: i, l: j, s: d / u + la / u * 0.6 + (along ? 0 : 1) + (t.src ? 0 : 1) });
     }
   });
   endPairs.sort((a, b) => a.s - b.s);
-  const refTaken = new Set(), lblTaken = new Set();
+  const lblTaken = new Set();
   for (const { t: i, l: j } of endPairs) {
     const t = texts[i], l = loose[j], net = nodes[l.n].net;
-    if (t.use) continue;
-    if (t.ref && !(t.ref.weak && !l.arrow)) { if (refTaken.has(j)) continue; refTaken.add(j); t.use = 'ref'; an.xrefs.push({ n: l.n, net, t: i, ...t.ref }); if (t.ref.name) (l.labels ||= []).push(t.ref.name); }
-    else if (t.src || looksWire(t.s)) { if (lblTaken.has(j)) continue; lblTaken.add(j); t.use = 'end'; (l.labels ||= []).push(t.s); t.on = { n: l.n }; if (t.src) an.sources.push({ n: l.n, net, t: i, s: t.s, ...t.src, end: true }); }
+    if (t.use || lblTaken.has(j)) continue;
+    lblTaken.add(j); t.use = 'end'; (l.labels ||= []).push(t.s); (l.lt ||= []).push(i); t.on = { n: l.n };
+    if (t.src) an.sources.push({ n: l.n, net, t: i, s: t.s, ...t.src, end: true });
   }
 
   // ---- Số dây: chữ viết song song, sát ngay dây dẫn; lặp lại nhiều lần thì gần như chắc chắn là số dây ----
-  const eg = new Grid(5 * u);
-  edges.forEach((e, i) => { const a = nodes[e.a], b = nodes[e.b]; eg.insertSeg(i, { x1: a.x, y1: a.y, x2: b.x, y2: b.y }, 0.1 * u); });
   an.edgeGrid = eg;
   const count = new Map();
   for (const t of texts) {
@@ -251,7 +261,7 @@ export function nameEverything(an) {
       e.pin = e.txt || e.pins.map(q => q.name).find(Boolean) || '';
       if (!e.pin) { // tên chân ghi ở đầu nét vẽ ngắn bên trong hộp
         const ns = e.pins.map(q => nodes[q.n].net), l = loose.find(z => z.labels && ns.includes(nodes[z.n].net) && z.x > inBox.box[0] && z.x < inBox.box[2] && z.y > inBox.box[1] && z.y < inBox.box[3]);
-        if (l) { e.pin = l.labels[0]; l.labels = null; }
+        if (l) { e.pin = l.labels[0]; l.labels = l.lt = null; }
       }
       if (!e.pin) { // ô chân để trống: lấy chữ gần nhất nằm trong hộp thiết bị, thẳng hàng với ô
         const [cx, cy] = mid(e); let bd = 7 * u, bt = null;
@@ -287,9 +297,12 @@ export function nameEverything(an) {
 
   // ---- Số dây và nhãn điện thế viết dọc theo dây ----
   an.wireLabels = [];
+  usual = usualGap(an, texts.filter(t => isLabel(t) && /\d{2}/.test(t.s)), eg); // tính lại khi tên thiết bị, số chân đã có chủ
   const cands = []; let above = 1, below = 0;
   for (const t of texts) {
-    if (t.use || t.strip || t.ref || !(looksWire(t.s) && wireName(t.s) || t.src)) continue;
+    if (!isLabel(t)) continue;
+    const fit = usualWire(t);
+    if (fit) { cands.push({ t, L: [{ i: fit.i, x: fit.x, y: fit.y, d: 0, side: 0 }] }); continue; }
     const lim = Math.max(t.h / 2, Math.min(t.box[2] - t.box[0], t.box[3] - t.box[1]) / 2) + 1.45 * u, L = [];
     // hướng từ thân chữ xuống chân chữ: chữ đọc từ dưới lên có chân nằm bên phải
     const [nx, ny] = t.dir === 'h' ? [0, 1] : t.ang > 0 ? [-1, 0] : [1, 0];
@@ -317,12 +330,126 @@ export function nameEverything(an) {
     if (t.src && !t.src.vague) an.sources.push({ n: edges[best.i].a, net, t: t.i, s: t.s, ...t.src, x: best.x, y: best.y, edge: best.i });
   }
 
+  refsOnWire(an, ends);
+
   // Tổng hợp nhãn của từng net
   an.netLabels = new Map();
   const put = (net, s) => { if (!an.netLabels.has(net)) an.netLabels.set(net, []); const a = an.netLabels.get(net); if (!a.includes(s)) a.push(s); };
   for (const w of an.wireLabels) put(w.net, w.s);
   for (const l of loose) for (const s of l.labels || []) put(nodes[l.n].net, s);
   return an;
+}
+
+/** Các dây chạy song song với chữ t, chữ nằm trong khoảng của dây; off là khoảng cách có dấu, dương khi dây ở phía chân chữ. */
+function wiresBy(an, t, eg) {
+  const { nodes, edges, u } = an, H = t.dir === 'h', R = 4 * u, r = [], [nx, ny] = H ? [0, 1] : t.ang > 0 ? [-1, 0] : [1, 0];
+  for (const i of eg.query(t.box[0] - (H ? 0 : R), t.box[1] - (H ? R : 0), t.box[2] + (H ? 0 : R), t.box[3] + (H ? R : 0))) {
+    const a = nodes[edges[i].a], b = nodes[edges[i].b]; if (Math.abs(a.x - b.x) > Math.abs(a.y - b.y) !== H || hyp(a.x - b.x, a.y - b.y) < 1.5 * u) continue;
+    const q = distPointSeg(t.cx, t.cy, { x1: a.x, y1: a.y, x2: b.x, y2: b.y }); if (q.t > 0 && q.t < 1 && q.d < R) r.push({ i, x: q.x, y: q.y, off: (q.x - t.cx) * nx + (q.y - t.cy) * ny });
+  }
+  return r;
+}
+/**
+ * Người vẽ thường đặt số dây cách dây một khoảng cố định. Khi khoảng đó lớn, hoặc các dây sát nhau, dây gần chữ nhất
+ * lại là dây bên cạnh. Trả về khoảng quen đặt cho chữ ngang và chữ dọc, null nếu cách "dây gần nhất" đã đúng.
+ */
+function usualGap(an, list, eg) {
+  const { u } = an, out = { h: null, v: null };
+  for (const dir of ['h', 'v']) {
+    const bin = 0.3 * u, votes = new Map(); let n = 0, close = 0;
+    for (const t of list) { if (t.dir !== dir) continue; const L = wiresBy(an, t, eg); if (!L.length) continue; n++; if (L.some(c => Math.abs(c.off) < t.h / 2 + 0.9 * u)) close++; for (const b of new Set(L.flatMap(c => [Math.floor(c.off / bin), Math.ceil(c.off / bin)]))) votes.set(b, (votes.get(b) || 0) + 1); }
+    let best = null; for (const [b, c] of votes) if (!best || c > best.c || c === best.c && Math.abs(b) < Math.abs(best.b)) best = { b, c };
+    if (best && n >= 6 && best.c >= 0.75 * n && best.c > close && Math.abs(best.b * bin) > 1.4 * u) out[dir] = best.b * bin;
+  }
+  return out;
+}
+
+/** Vị trí của chữ t nhìn từ đầu dây e: khoảng cách d, độ lệch ngang la, along là nằm trên hướng kéo dài của dây. */
+function seenFrom(e, t, u) {
+  const mx = t.cx - e.x, my = t.cy - e.y, al = mx * e.dx + my * e.dy, la = Math.abs(mx * -e.dy + my * e.dx), half = Math.abs(e.dx) > 0.7 ? (t.box[3] - t.box[1]) / 2 : (t.box[2] - t.box[0]) / 2;
+  return { d: distBoxBox(t.box, e.box), la, along: al > 0 && la <= half + 0.8 * u };
+}
+
+/** Ký hiệu của đầu nối trang: A, B2, 12. */
+export const MARK = /^(?:[A-Z]{1,2}\d{0,2}|\d{1,2})$/;
+/** Chữ của đầu nối trang ở mỗi đầu dây: nằm trong khung mũi tên, trong vòng tròn, hoặc đứng ngay sau mũi tên. */
+function collectConns(an, ends, tg) {
+  const { texts, u } = an, out = [];
+  for (const e of ends) {
+    if (e.term || !(e.arrow || e.flag || e.ring)) continue;
+    let best = null; for (const i of tg.query(e.box[0] - 4 * u, e.box[1] - 4 * u, e.box[2] + 4 * u, e.box[3] + 4 * u)) {
+      const t = texts[i]; if (t.use || t.dir === 'o' || t.s.length > 40 || !/[\p{L}\d]/u.test(t.s)) continue;
+      const inside = e.el >= 0 && t.cx > e.box[0] && t.cx < e.box[2] && t.cy > e.box[1] && t.cy < e.box[3], v = seenFrom(e, t, u); if (e.el >= 0 ? !inside : !v.along || v.d > 3 * u || v.la > 1.2 * u) continue;
+      const d = inside ? 0 : v.d; if (!best || d < best.d) best = { i, d, s: t.s };
+    }
+    if (best) out.push({ n: e.n, el: e.el, kind: e.flag ? 'flag' : e.ring ? 'ring' : 'arrow', s: best.s, t: best.i, x: e.x, y: e.y, dx: e.dx, dy: e.dy });
+  }
+  return out;
+}
+
+/**
+ * Chữ có thể là tham chiếu sang tờ khác ở mỗi đầu dây. Chữ gần như chắc chắn (SH.5, /5.3, 5/C3) được giữ riêng ngay;
+ * chữ còn mơ hồ (5.3, 5, T2/A1) chỉ ghi lại làm ứng viên, sheets.js sẽ quyết định khi đã đọc đủ các trang.
+ */
+function collectRefs(an, ends, tg) {
+  const { texts, u, elements } = an, out = [], pairs = [];
+  ends.forEach((e, j) => {
+    const cap = e.el >= 0 && !e.term, near = [];
+    for (const i of tg.query(e.box[0] - 12 * u, e.box[1] - 12 * u, e.box[2] + 12 * u, e.box[3] + 12 * u)) {
+      const t = texts[i]; if (t.use || t.dir === 'o') continue;
+      const inside = e.el >= 0 && t.cx > e.box[0] - 0.2 * u && t.cx < e.box[2] + 0.2 * u && t.cy > e.box[1] - 0.2 * u && t.cy < e.box[3] + 0.2 * u, v = seenFrom(e, t, u), best = t.opt[0]?.sure ?? -1;
+      if (inside) { near.push({ i, t, d: 0, la: 0, along: true, inside }); if (/\d/.test(t.s)) pairs.push({ j, i: [i], s: 0, where: 'in', opt: t.opt, text: t.s }); continue; }
+      if (e.l ? v.d > 12 * u : v.d > 7 * u) continue;
+      if (v.d < 3.4 * u && (v.along || v.la < 3 * u)) near.push({ i, t, ...v });
+      if (!/\d/.test(t.s) || cap && !e.flag && !(e.ring && best >= 2 && MARK.test(norm(elements[e.el].txt || '')))) continue; // chữ cạnh một thiết bị là bảng tra tiếp điểm của nó, không phải chỗ dây sang tờ
+      const word = t.opt[0]?.word || t.opt[0]?.tpl[0] === '/', far = e.arrow || e.el >= 0 ? 2 : 1;
+      const lim = best >= 2 ? (v.along ? (word ? 6 : 5) * far : 0.8 + 0.7 * far) : best >= 0 || /\d/.test(t.s) ? (v.along ? 2.4 + 2 * far : 0.7 + 0.7 * far) : 0;
+      if (v.d <= lim * u) pairs.push({ j, i: [i], s: v.d / u + v.la / u * 0.6 + (v.along ? 0 : 1) - (best >= 2 ? 1.5 : best >= 1 ? 0.5 : 0), where: v.along ? 'along' : 'beside', opt: t.opt, text: t.s });
+    }
+    // chữ viết hai dòng: "TO SHEET" trên "5", số tờ trên tọa độ ô trong vòng tròn chia đôi
+    for (const a of near) for (const b of near) {
+      const h = a.t.box[3] - a.t.box[1], gap = b.t.box[1] - a.t.box[3]; if (a === b || a.t.dir !== 'h' || b.t.dir !== 'h' || a.inside !== b.inside || gap < -0.2 * h || gap > 1.5 * h || Math.abs(b.t.h - a.t.h) > 0.35 * a.t.h) continue;
+      if (Math.min(Math.abs(a.t.cx - b.t.cx), Math.abs(a.t.box[0] - b.t.box[0]), Math.abs(a.t.box[2] - b.t.box[2])) > 0.6 * u || a.t.ref || b.t.ref) continue;
+      const text = a.t.s + '|' + b.t.s, opt = /\d/.test(text) ? readRef(text).map(o => ({ ...o, sure: a.inside || o.word || o.go ? o.sure : Math.min(1, o.sure) })) : []; if (!opt.length || opt[0].sure <= Math.max(a.t.opt[0]?.sure ?? -1, b.t.opt[0]?.sure ?? -1)) continue;
+      pairs.push({ j, i: [a.i, b.i], s: Math.min(a.d, b.d) / u - 1, where: a.inside ? 'in' : 'along', opt, text });
+    }
+  });
+  pairs.sort((a, b) => a.s - b.s);
+  const taken = new Set(), count = new Map();
+  for (const strong of [true, false]) for (const q of pairs) {
+    const sure = q.opt[0]?.sure >= 2; if (sure !== strong || q.i.some(i => taken.has(i)) || (count.get(q.j) || 0) >= 4) continue;
+    q.i.forEach(i => { taken.add(i); if (sure) texts[i].use = 'ref'; }); count.set(q.j, (count.get(q.j) || 0) + 1);
+    const e = ends[q.j]; out.push({ n: e.n, el: e.el, term: !!e.term, arrow: e.arrow, t: q.i, text: q.text, where: q.where, opt: q.opt, dx: e.dx, dy: e.dy });
+  }
+  // chữ chắc chắn là tham chiếu nhưng đặt xa đầu dây hơn thường lệ: thuộc về đầu dây gần nhất chưa có tham chiếu
+  const eg = new Grid(6 * u), has = new Set(out.filter(r => r.opt[0]?.sure >= 2).map(r => r.n)); ends.forEach((e, j) => { if (e.el < 0 || e.term || e.flag) eg.insert(j, ...e.box); });
+  texts.forEach((t, i) => {
+    if (t.use || t.dir === 'o' || taken.has(i) || !(t.opt[0]?.sure >= 2)) return;
+    const l = eg.near(t.cx, t.cy, 16 * u).filter(j => !has.has(ends[j].n)).map(j => ({ j, d: distBoxBox(t.box, ends[j].box) })).sort((a, b) => a.d - b.d); if (!l.length || l[0].d > 4.5 * u || l[1] && l[1].d < l[0].d + 0.8 * u) return;
+    const e = ends[l[0].j]; t.use = 'ref'; has.add(e.n); out.push({ n: e.n, el: e.el, term: !!e.term, arrow: e.arrow, t: [i], text: t.s, where: 'far', opt: t.opt, dx: e.dx, dy: e.dy });
+  });
+  return out;
+}
+
+/** Tham chiếu viết dọc theo dây, cách đầu dây một đoạn: lần theo dây thẳng đến đầu dây gần nhất. */
+function refsOnWire(an, ends) {
+  const { texts, nodes, edges, adj, u } = an, at = new Map(ends.map(e => [e.n, e])), has = new Set(an.refs.filter(r => r.opt[0]?.sure >= 2).map(r => r.n)), seen = new Set(an.refs.flatMap(r => r.t));
+  texts.forEach((t, i) => {
+    if (seen.has(i) || t.dir === 'o' || !(t.opt[0]?.sure >= 1) || t.use && t.use !== 'wire' && t.use !== 'ref') return;
+    const H = t.dir === 'h'; let best = null, bd = t.h / 2 + 1.3 * u;
+    for (const k of an.edgeGrid.query(t.box[0] - u, t.box[1] - u, t.box[2] + u, t.box[3] + u)) { const a = nodes[edges[k].a], b = nodes[edges[k].b]; if (Math.abs(a.x - b.x) > Math.abs(a.y - b.y) !== H) continue; const q = distPointSeg(t.cx, t.cy, { x1: a.x, y1: a.y, x2: b.x, y2: b.y }); if (q.d < bd) { bd = q.d; best = k; } }
+    if (best === null) return;
+    // đi thẳng về hai phía tới khi hết dây
+    for (const start of [edges[best].a, edges[best].b]) {
+      let n = start, from = best, len = 0;
+      for (let step = 0; step < 6; step++) {
+        const e = at.get(n); len = Math.abs(H ? nodes[n].x - t.cx : nodes[n].y - t.cy); if (len > 16 * u) break;
+        if (e) { if (!has.has(n) && !(e.el >= 0 && !e.term && !e.flag)) { if (t.ref) t.use = 'ref'; an.refs.push({ n, el: e.el, term: !!e.term, arrow: e.arrow, t: [i], text: t.s, where: 'over', opt: t.opt, dx: e.dx, dy: e.dy }); has.add(n); } return; }
+        const go = adj[n].filter(k => k !== from && (Math.abs(nodes[edges[k].a].x - nodes[edges[k].b].x) > Math.abs(nodes[edges[k].a].y - nodes[edges[k].b].y)) === H); if (go.length !== 1) break;
+        from = go[0]; n = edges[from].a === n ? edges[from].b : edges[from].a;
+      }
+    }
+  });
 }
 
 /**
@@ -397,7 +524,7 @@ function linkPoles(an, touching) {
 /** Đọc lưới tọa độ của khung bản vẽ: hàng số cột sát mép trên/dưới, chữ cái hàng sát mép trái/phải. */
 export function pageGrid(an) {
   const { texts, w, h } = an, used = new Set();
-  const out = { cols: null, rows: null, used };
+  const out = { cols: null, rows: null, used, inner: [...(an.border || [0, 0, w, h])] }; // inner: phần giấy nằm trong khung và trong hàng số cột, chữ cái hàng
   const near = (t, side) => (side === 't' ? t.cy < 0.09 * h : side === 'b' ? t.cy > 0.86 * h : side === 'l' ? t.cx < 0.06 * w : t.cx > 0.94 * w);
   const seq = (list, pos, val, min) => {
     // tìm chuỗi tăng đều
@@ -423,11 +550,11 @@ export function pageGrid(an) {
   };
   for (const side of ['t', 'b']) for (const l of byLine(side, /^\d{1,2}$/, 'x')) {
     const s = seq(l, t => t.cx, t => +t.s, 5);
-    if (s && s[s.length - 1].t.cx - s[0].t.cx > 0.5 * w) { s.forEach(q => used.add(q.i)); if (!out.cols) out.cols = s.map(q => ({ v: +q.t.s, p: q.t.cx })); }
+    if (s && s[s.length - 1].t.cx - s[0].t.cx > 0.5 * w) { s.forEach(q => used.add(q.i)); if (side === 't') out.inner[1] = Math.max(out.inner[1], ...s.map(q => q.t.box[3])); else out.inner[3] = Math.min(out.inner[3], ...s.map(q => q.t.box[1])); if (!out.cols) out.cols = s.map(q => ({ v: +q.t.s, p: q.t.cx })); }
   }
   for (const side of ['l', 'r']) for (const l of byLine(side, /^[A-Z]$/, 'y')) {
     const s = seq(l, t => t.cy, t => t.s.charCodeAt(0), 3);
-    if (s && s[s.length - 1].t.cy - s[0].t.cy > 0.4 * h) { s.forEach(q => used.add(q.i)); if (!out.rows) out.rows = s.map(q => ({ v: q.t.s, p: q.t.cy })); }
+    if (s && s[s.length - 1].t.cy - s[0].t.cy > 0.4 * h) { s.forEach(q => used.add(q.i)); if (side === 'l') out.inner[0] = Math.max(out.inner[0], ...s.map(q => q.t.box[2])); else out.inner[2] = Math.min(out.inner[2], ...s.map(q => q.t.box[0])); if (!out.rows) out.rows = s.map(q => ({ v: q.t.s, p: q.t.cy })); }
   }
   return out;
 }
@@ -436,4 +563,12 @@ export function pageGrid(an) {
 export function gridOf(grid, x, y) {
   const pick = (a, p) => a.reduce((b, c) => (Math.abs(c.p - p) < Math.abs(b.p - p) ? c : b)).v;
   return (grid.rows ? pick(grid.rows, y) : '') + (grid.cols ? pick(grid.cols, x) : '');
+}
+
+/** Vùng bản vẽ ứng với ô lưới hàng row, cột col. Trả về null khi bản vẽ không có lưới hoặc không có ô đó. */
+export function zoneBox(an, row, col) {
+  const { cols, rows } = an.grid;
+  const span = (a, v, end) => { const q = a?.find(z => z.v === v); if (!q) return null; const g = Math.abs(a[a.length - 1].p - a[0].p) / (a.length - 1) / 2; return [Math.max(0, q.p - g), Math.min(end, q.p + g)]; };
+  const X = col == null ? null : span(cols, col, an.w), Y = row ? span(rows, row, an.h) : null;
+  return X || Y ? [X ? X[0] : 0, Y ? Y[0] : 0, X ? X[1] : an.w, Y ? Y[1] : an.h] : null;
 }

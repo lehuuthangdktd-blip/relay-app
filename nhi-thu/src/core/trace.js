@@ -90,7 +90,7 @@ function goalFor(M, side, { prefer, userOnly } = {}) {
     // cuộn thứ cấp biến dòng, biến điện áp cũng là nguồn của mạch đo lường và bảo vệ
     for (const e of M.els) if (e.type === 'winding' || e.type === 'transformer') for (const q of e.pins) { const i = M.nodes[q.n].net; if (!cost.has(i)) cost.set(i, e.type === 'winding' ? 45 : 30); }
     // dây đi sang trang không có trong file
-    for (const r of M.refs) if (!r.to && !cost.has(r.net) && r.goal !== r.p) cost.set(r.net, 32 + (r.goal > r.p ? 3 : 0));
+    for (const r of M.refs) if (!r.to && !cost.has(r.net) && r.goal !== r.p) cost.set(r.net, 32 + (r.page > (M.sheet[r.p] ?? r.p + 1) ? 3 : 0));
   }
   const g = n => cost.get(n) ?? null;
   g.cost = cost;
@@ -274,7 +274,7 @@ function render(M, r, side, S, pin) {
   if (!source) {
     const el = M.els.find(e => (e.type === 'transformer' || e.type === 'winding') && e.pins.some(q => M.nodes[q.n].net === goalNet));
     const ref = M.refs.find(z => !z.to && z.net === goalNet && z.goal !== z.p);
-    if (ref) source = { kind: 'ref', n: ref.n, p: ref.p, x: ref.x, y: ref.y, s: ref.text, pol: null };
+    if (ref) source = { kind: 'ref', ref: ref.id, miss: ref.miss, page: ref.page, goal: ref.goal, n: ref.n, p: ref.p, x: ref.x, y: ref.y, s: ref.text, pol: null };
     else if (el) { const q = el.pins.find(z => M.nodes[z.n].net === goalNet); source = { kind: 'el', el: el.id, n: q.n, p: el.p, x: M.nodes[q.n].x, y: M.nodes[q.n].y, s: el.tag || describe(el), pol: null }; }
     else source = { kind: 'node', n: lastNode, p: M.nodes[lastNode].p, x: M.nodes[lastNode].x, y: M.nodes[lastNode].y, s: '', pol: null };
   }
@@ -319,7 +319,7 @@ function render(M, r, side, S, pin) {
     } else {
       const l = h.link;
       const out = l.a === h.nb ? l.la : l.lb, into = l.a === h.nb ? l.lb : l.la; // chữ ghi ở đầu dây rời đi và đầu dây tiếp nối
-      steps.push({ kind: 'jump', how: l.type, label: out || (into ? '' : l.label), label2: into || '', sure: l.sure !== false && l.type !== 'samelabel', from: M.nodes[h.nb].p, ...place(h.na) });
+      steps.push({ kind: 'jump', how: l.type, why: l.why, by: l.by, label: out || (into ? '' : l.label), label2: into || '', sure: l.sure !== false, from: M.nodes[h.nb].p, na: h.na, nb: h.nb, ref: l.ref, ...place(h.na) });
       if (M.nodes[h.na].p === M.nodes[h.nb].p) segs.push({ gap: [h.nb, h.na], edges: [], p: M.nodes[h.na].p, inferred: true });
     }
     at = h.na;
@@ -394,26 +394,46 @@ export function pinText(s) {
   if (a && b) return a === b ? a : `${a}-${b}`;
   const q = a || b; return !q || (s.s || '').endsWith(':' + q) ? '' : q;
 }
-/** Dấu hiệu để tìm chỗ nối tiếp ở trang khác. */
+/** "trang 5", kèm số tờ ghi ở khung tên khi khác thứ tự trang trong file. */
+export const pageName = (M, p) => `trang ${p + 1}` + (M.sheet?.[p] != null && M.sheet[p] !== p + 1 ? ` (tờ ${M.sheet[p]})` : '');
+
+/** Căn cứ để đi tiếp ở chỗ khác. */
 export function jumpText(s) {
-  const at = `trang ${s.p + 1}`;
   if (s.how === 'manual') return 'nối tay';
-  return (s.label ? `theo ký hiệu ${s.label}` : '') + (s.label2 && s.label2 !== s.label ? `${s.label ? ', ' : ''}tìm chỗ ghi ${s.label2} ở ${at}` : '');
+  if (s.how === 'terminal') return `cùng cực ${s.label}`;
+  if (s.how === 'samelabel') return `cùng số dây ${s.label}`;
+  if (s.how === 'samename') return `hai đầu dây cùng ghi ${s.label}`;
+  if (s.how === 'address') return `đầu dây ghi ${s.label}`;
+  const on = s.p === s.from ? '' : ` ở trang ${s.p + 1}`;
+  const l = [s.label && `theo chữ ${s.label}`, s.label2 && s.label2 !== s.label && `${s.label ? 'tìm chỗ' : 'chỗ nối tiếp'} ghi ${s.label2}${on}`, s.why === 'label' && s.by && `cùng số dây ${s.by}`, s.why === 'terminal' && s.by && `cùng cực ${s.by}`];
+  return l.filter(Boolean).join(', ');
+}
+/** Vì sao chỗ nối này chưa chắc chắn. */
+export function doubt(s) {
+  if (s.sure) return '';
+  const w = { clash: 'số dây ghi ở hai đầu khác nhau', mark: 'hai đầu dây ghi cùng một chữ nhưng không ghi số tờ', read: 'chữ chỉ sang trang trên bản scan không rõ', blur: 'số dây ở hai đầu đọc lệch nhau một ký tự', order: 'nhiều dây cùng ghi tờ này nên nối theo thứ tự trên bản vẽ', zone: 'tờ kia không ghi ngược lại, đây là đầu dây duy nhất ở ô được chỉ', label: 'tờ kia không ghi ngược lại', terminal: 'tờ kia không ghi ngược lại' }[s.why];
+  return `${w || { terminal: 'suy luận theo tên cực trùng nhau', samelabel: 'suy luận theo số dây trùng nhau', samename: 'suy luận theo tên trùng nhau', address: 'suy luận theo địa chỉ ghi ở đầu dây' }[s.how] || 'suy luận'}, cần kiểm tra`;
+}
+/** Vì sao một chỗ chuyển trang chưa nối được. */
+export function missText(M, r) {
+  if (r.miss === 'cut') return 'chỗ nối đã được bỏ bằng tay';
+  if (r.miss === 'page' || r.goal == null) return `tờ ${r.page} không có trong file này`;
+  return `chưa tìm được đầu dây nối tiếp ở ${pageName(M, r.goal)}`;
 }
 
 /** Bản chữ thuần của một đường mạch, để sao chép gửi Zalo. */
 export function toText(M, res, k = 0) {
   const r = res.feed[k] || res.back[0]; if (!r) return '';
-  const L = [], loc = s => `trang ${s.p + 1}${s.at ? ', ô ' + s.at : ''}`;
+  const L = [], loc = s => `${pageName(M, s.p)}${s.at ? ', ô ' + s.at : ''}`;
   const t = r.steps[r.steps.length - 1];
-  L.push(`Mạch từ nguồn ${r.source.s || ''} đến ${t.what} ${t.s}${t.pin ? ' chân ' + t.pin : ''}`.replace(/\s+/g, ' '));
+  L.push(`Mạch từ ${r.source.kind === 'ref' ? 'chỗ chuyển trang' : 'nguồn'} ${r.source.s || ''} đến ${t.what} ${t.s}${t.pin ? ' chân ' + t.pin : ''}`.replace(/\s+/g, ' '));
   let i = 0;
   for (const s of r.steps) {
-    if (s.kind === 'source') L.push(`Nguồn: ${s.s || 'chưa rõ tên'} (${loc(s)})`);
+    if (s.kind === 'source') L.push(s.src.kind === 'ref' ? `Dây đến từ chỗ ghi ${s.s} (${loc(s)}), ${missText(M, M.refs[s.src.ref])}` : `Nguồn: ${s.s || 'chưa rõ tên'} (${loc(s)})`);
     else if (s.kind === 'seg') L.push(`Đoạn ${++i}: dây ${s.wire || '(không ghi số)'}`);
     else if (s.kind === 'term') L.push(`   tới cực ${s.s || 'không ghi tên'} (${loc(s)})`);
     else if (s.kind === 'el') L.push(`   qua ${s.what} ${s.s || 'không ghi tên'}${pinText(s) ? ' chân ' + pinText(s) : ''}${(c => (c ? ', ' + [c.state, c.need].filter(Boolean).join(', ') : ''))(condition(s))} (${loc(s)})`.replace(/  +(?=\S)/g, (z, o) => (o ? ' ' : z)));
-    else if (s.kind === 'jump') L.push(`   ${s.p === s.from ? 'nối sang chỗ khác cùng trang' : `chuyển sang trang ${s.p + 1}`}${jumpText(s) ? ' ' + jumpText(s) : ''}${s.sure ? '' : ' (suy luận theo nhãn, cần kiểm tra)'}`);
+    else if (s.kind === 'jump') L.push(`   ${s.p === s.from ? 'nối sang chỗ khác cùng trang' : `chuyển sang ${pageName(M, s.p)}`}${jumpText(s) ? ', ' + jumpText(s) : ''}${s.sure ? '' : ` (${doubt(s)})`}`);
     else if (s.kind === 'target') L.push(`Vị trí: ${s.what} ${s.s}${s.pin ? ' chân ' + s.pin : ''} (${loc(s)})`);
   }
   return L.join('\n');

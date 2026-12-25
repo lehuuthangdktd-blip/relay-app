@@ -1,8 +1,10 @@
 // Chuẩn hóa nét vẽ thô (từ PDF, DXF, ảnh scan) thành các hình cơ bản để nhận dạng mạch.
-// Kết quả: { w, h, u, segs, arcs, circles, rects, tris, dots, texts }
+// Kết quả: { w, h, u, segs, arcs, circles, rects, tris, flags, dots, texts }
 //   u = chiều cao chữ hoa điển hình, là thước đo chung để mọi ngưỡng co giãn theo tỷ lệ bản vẽ.
 import { hyp, fitCircle, boxOfPoints, median, Grid, DSU } from './geom.js';
 import { fixLegacyVietnamese } from './viet.js';
+import { respell } from './respell.js';
+import { isFlag, isConvex } from './arrows.js';
 
 const HALF_PI = Math.PI / 2;
 
@@ -31,7 +33,7 @@ export function prepTexts(list) {
   const ts = [];
   for (const t of list) {
     const lead = t.s.length - t.s.trimStart().length;
-    let s = t.s.replace(/[\u0000-\u001f\u200b-\u200f\ufeff]/g, '');
+    let s = t.s.replace(/[\u0000-\u001f\u200b-\u200f\ufeff]/g, ''); if (t.c != null) s = respell(s); // c: độ tin khi đọc từ ảnh
     if (!s.trim()) continue;
     const cw = t.w / Math.max(1, t.s.length);
     const o = { ...t, s: s.replace(/\s+/g, ' ').trim() };
@@ -151,13 +153,13 @@ export function normalize(raw) {
   const texts = prepTexts(raw.texts || []);
   const u = unitOf(texts, raw);
   const eps = 0.02 * u;
-  const segs = [], arcs = [], circles = [], rects = [], tris = [], dots = [];
+  const segs = [], arcs = [], circles = [], rects = [], tris = [], flags = [], dots = [];
   let outlineGlyphs = 0;
 
-  const addSeg = (a, b, p, k) => {
+  const addSeg = (a, b, p, k, tri) => {
     const L = hyp(a[0] - b[0], a[1] - b[1]);
     if (L < eps) return;
-    segs.push({ x1: a[0], y1: a[1], x2: b[0], y2: b[1], lw: p.lw, dash: !!p.dash, k });
+    segs.push({ x1: a[0], y1: a[1], x2: b[0], y2: b[1], lw: p.lw, dash: !!p.dash, k, tri });
   };
   const addCircle = (f, p) => {
     const filled = p.fill || p.lw >= 1.2 * f.r;
@@ -221,7 +223,7 @@ export function normalize(raw) {
     const s = p.curve ? pts : simplify(pts, eps);
     if (isLoop) {
       if (s.length > 1 && near(s[0], s[s.length - 1], eps)) s.pop();
-      if (s.length === 3 && !p.curve) { tris.push({ pts: s, fill: !!p.fill, box: bb }); if (!p.fill) for (let i = 0; i < 3; i++) addSeg(s[i], s[(i + 1) % 3], p, 'p'); continue; }
+      if (s.length === 3 && !p.curve) { const id = tris.length; tris.push({ pts: s, fill: !!p.fill, box: bb, id }); if (!p.fill) for (let i = 0; i < 3; i++) addSeg(s[i], s[(i + 1) % 3], p, 'p', id); continue; }
       if (s.length === 4 && !p.curve) {
         const ax = i => { const a = s[i], b = s[(i + 1) % 4]; return Math.abs(a[0] - b[0]) < 0.06 * u ? 'v' : Math.abs(a[1] - b[1]) < 0.06 * u ? 'h' : 'o'; };
         const o = [0, 1, 2, 3].map(ax).join('');
@@ -233,6 +235,11 @@ export function normalize(raw) {
           continue;
         }
       }
+      // khung nhiều cạnh khép kín, có chữ bên trong hoặc hình mũi tên: là ký hiệu, không phải dây dẫn
+      if (!p.dash && s.length > 4 && bw < 45 * u && bh < 45 * u && Math.min(bw, bh) > 1.1 * u) {
+        const flag = !p.curve && isFlag(s, u);
+        if (flag || isConvex(s) && Math.min(bw, bh) < 9 * u && texts.some(t => t.cx > bb[0] && t.cx < bb[2] && t.cy > bb[1] && t.cy < bb[3] && t.box[0] > bb[0] - 0.3 * u && t.box[2] < bb[2] + 0.3 * u)) { flags.push({ box: bb, pts: s }); continue; }
+      }
       for (let i = 0; i < s.length; i++) addSeg(s[i], s[(i + 1) % s.length], p, p.curve ? 'c' : 'p');
       continue;
     }
@@ -241,7 +248,7 @@ export function normalize(raw) {
   chainArcs(segs, arcs, circles, dots, u);
   // chấm nối trong DXF thường gồm vòng tròn viền và mảng tô trùng nhau: đó là chấm, không phải cực đấu dây
   for (let i = circles.length - 1; i >= 0; i--) { const c = circles[i], cx = c.x ?? c.cx, cy = c.y ?? c.cy; if (dots.some(d => Math.hypot(d.x - cx, d.y - cy) < 0.2 * u && d.r >= 0.7 * c.r)) circles.splice(i, 1); }
-  return { w: raw.w, h: raw.h, u, segs, arcs, circles, rects, tris, dots, texts, outlineGlyphs, imageRatio: raw.imageRatio || 0, slack: raw.slack || 0 };
+  return { w: raw.w, h: raw.h, u, segs, arcs, circles, rects, tris, flags, dots, texts, outlineGlyphs, imageRatio: raw.imageRatio || 0, slack: raw.slack || 0 };
 }
 
 /** Nối các đoạn cực ngắn rời nhau (CAD xuất đường tròn thành nhiều đoạn) thành đường tròn hoặc cung. */
