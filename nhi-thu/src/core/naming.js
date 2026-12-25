@@ -38,8 +38,9 @@ export function nameEverything(an) {
   });
   // mũi tên vẽ ở đầu dây: dời điểm nhìn ra ngoài mũi tên
   for (const l of loose) for (const t of an.tris) if (distPointBox(l.x, l.y, t.box) < 0.35 * u && Math.max(t.box[2] - t.box[0], t.box[3] - t.box[1]) < 4 * u) { l.arrow = t; break; }
-  // mẩu nét lẻ hở cả hai đầu, nằm ngay trước một đầu dây thật: gạch ngang, thân của ký tự mũi tên, không phải dây
-  const crumb = l => l.bit && loose.some(q => { const al = (l.x - q.x) * q.dx + (l.y - q.y) * q.dy; return !q.bit && Math.abs((l.x - q.x) * -q.dy + (l.y - q.y) * q.dx) < 0.3 * u && al > 0 && al < 2.6 * u; });
+  // mẩu nét lẻ hở cả hai đầu, nằm ngay trước một đầu dây thật: gạch ngang, thân của ký tự mũi tên, không phải dây. Bản scan còn sót cả dấu gạch dưới, nằm thấp hơn dây
+  const side = an.texts.some(t => t.c != null) ? 0.9 * u : 0.3 * u;
+  const crumb = l => l.bit && loose.some(q => { const al = (l.x - q.x) * q.dx + (l.y - q.y) * q.dy; return !q.bit && Math.abs((l.x - q.x) * -q.dy + (l.y - q.y) * q.dx) < side && al > 0 && al < 2.6 * u; });
   const bits = new Set(loose.filter(crumb)); for (let i = loose.length - 1; i >= 0; i--) if (bits.has(loose[i])) loose.splice(i, 1);
   an.loose = loose;
   const lg = new Grid(5 * u);

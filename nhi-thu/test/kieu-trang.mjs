@@ -113,6 +113,13 @@ export const KIEU_CHU = {
   'mũi tên, tên tín hiệu có số TRIP1': { ref: r => ({ 101: 'P1', 102: 'N1', 133: 'TRIP1' })[r.name] + (r.page + (r.dir > 0 ? -1 : 0)) },
   'mũi tên, tên tín hiệu dài': { ref: r => ({ A: 'CTRL SUPPLY POS', B: 'CTRL SUPPLY NEG', C: 'PROT TRIP CB', D: 'LAMP SUPPLY POS', E: 'LAMP SUPPLY NEG' })[cap(r)] },
 };
+/** Cách ghi bằng lời và bằng dấu khác. {n}: số tờ, {nn}: số tờ hai chữ số, {o}: ô, {c}: cột, {d}: tên dây, ~đi|đến~: chữ khác nhau ở hai đầu, xuống dòng bằng \n. */
+const LOI = ['XEM TỜ {nn}', '~SANG|TỪ~ TỜ {n}', 'TIẾP TỜ {n}', 'TIẾP THEO TỜ {n}', 'NỐI TỜ {n}', '~Đi tờ|Đến từ tờ~ {n}', '~ĐẾN|TỪ~ BV SỐ {nn}', 'XEM BẢN VẼ SỐ {nn}', 'Xem BV {n}', '~Tới|Từ~ trang {n}', 'Trang {n}', 'trang {n}/{o}', 'tờ {n} cột {c}', 'Tờ {n} ({o})', '{d} - Tờ {n}', '{d} (Tờ {n})', '{d} → Tờ {n}', 'Tờ {n} - {d}',
+  'CONT. ~ON|FROM~ SH.{n}', 'CONTINUED ~ON|FROM~ SHEET {n}', 'SEE SHEET {n}', 'SEE DWG {nn}', 'REF. SH {n}', 'FOR CONT. SEE SH.{n}', 'PAGE {n}', 'PG.{n}', 'P.{n}', 'SHT-{nn}', 'SH-{n}/{o}', 'SH{n}-{o}', 'SH.{n}-{c}', 'FOLIO {n}',
+  '见第{n}页', '接第{n}页', '~至|来自~第{n}页', '第{n}页{o}', '~去|来自~{nn}/{o}', '见图{nn}', '转{n}页',
+  '{n}:{o}', '{n},{o}', '{n} {o}', '{n}{o}', '[{n}/{o}]', '<{n}/{o}>', '{n}/{c}', '{n}-{c}', '{d}: {n}/{o}', '{d} [{n}.{c}]', '{d}>{n}.{c}', '{d}@{n}.{c}', '{d} {n}/{o}', '{l} /{n}.{c}', '{n}.{c}/{l}', '~ĐẾN TỜ|TỪ TỜ~\n{nn}', '{n}\n{o}', '{d}\n({n}/{o})'];
+const POLE = { 101: 'L+', 102: 'L-', 133: '33' };
+export const KIEU_LOI = Object.fromEntries(LOI.map(m => [m.replace('\n', ' xuống dòng '), { ref: r => { const s = m.replace(/~([^|]*)\|([^~]*)~/, r.out ? '$1' : '$2').replace(/\{(\w+)\}/g, (_, k) => ({ n: r.page, nn: r.two, o: r.row + r.col, c: r.col, d: r.name, l: POLE[r.name] })[k]); return s.includes('\n') ? s.split('\n') : s; } }]));
 const plain = k => ({ w: 420, h: 297, dxf: true, paths: k.paths, texts: k.texts });
 
 /**

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fromSample, model, run, line, find } from './chung.mjs';
-import { KIEU, KIEU_LA, KIEU_CHU, sheetsOf } from './kieu-trang.mjs';
+import { KIEU, KIEU_LA, KIEU_CHU, KIEU_LOI, sheetsOf } from './kieu-trang.mjs';
 import { Pen } from '../src/app/sample.js';
 import { search, refAt } from '../src/core/model.js';
 import { doubt, jumpText, missText, pageName, toText } from '../src/core/trace.js';
@@ -17,6 +17,15 @@ function whole(M) {
 }
 for (const [name, set] of [['quen thuộc', KIEU], ['lạ', KIEU_LA], ['cùng chữ ở hai đầu dây', KIEU_CHU]]) for (const cover of [0, 2]) test(`${Object.keys(set).length} kiểu ghi ${name}${cover ? ', file có 2 trang bìa' : ''}: mạch đi đủ qua các tờ`, () => {
   assert.deepEqual(Object.entries(set).filter(([, o]) => !whole(model(sheetsOf(o, { cover })))).map(([k]) => k), []);
+});
+
+test(`${Object.keys(KIEU_LOI).length} cách ghi bằng lời tiếng Việt, tiếng Anh, tiếng Trung và bằng dấu khác`, () => {
+  assert.deepEqual(Object.entries(KIEU_LOI).filter(([, o]) => !whole(model(sheetsOf(o)))).map(([k]) => k), []);
+});
+test('hai file cùng đánh số tờ từ 1: chỉ nối trong cùng một file', () => {
+  for (const o of [KIEU['101/2.1'], KIEU['SH.2'], KIEU['2/A1 (IEC)'], KIEU_CHU['A trong khung mũi tên']]) {
+    const M = model([...sheetsOf(o), ...sheetsOf(o)]), p = n => Math.floor(M.nodes[n].p / 3); assert.equal(M.links.filter(l => p(l.a) !== p(l.b)).length, 0); assert.deepEqual(search(M, 'YT1').slice(0, 2).map(h => run(M, h).feed.length), [3, 3]);
+  }
 });
 
 // ---- hai tờ nhỏ: tờ 1 có nguồn và áp tô mát Q1, tờ 2 có tiếp điểm S5 và cuộn K5. a, b vẽ đầu dây ở từng tờ ----

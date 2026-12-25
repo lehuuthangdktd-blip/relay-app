@@ -115,9 +115,17 @@ Mở trình đơn, chọn "Xem các mạch đã nhận ra". Mỗi mạch nối l
 | Phần tử hai cực đúng đầu nối, file PDF từ phần mềm | 716/723 (99,0%) |
 | Gõ tên tìm đúng vị trí, file PDF từ phần mềm | 93,2% của 516 vị trí |
 | Số dây gắn đúng dây, file PDF từ phần mềm | 363/387 (93,8%) |
-| Đọc đúng nhãn trên bản scan giả lập 300 dpi, nghiêng và có nhiễu | 578/662 (87,3%), 5 trang |
-| Đọc đúng nhãn trên ảnh chụp giả lập rộng 4000 điểm ảnh, méo phối cảnh 3% | 474/533 (88,9%), 4 trang |
-| Đọc đúng nhãn trên ảnh chụp giả lập rộng 2048 điểm ảnh, méo phối cảnh 3% | 443/533 (83,1%), 4 trang |
+| Nối đúng cặp mũi tên sang trang khác, file PDF từ phần mềm | 178/181 (98,3%), 4 bộ có mũi tên chỉ trang |
+| Đọc đúng nhãn trên bản scan giả lập 300 dpi, nghiêng và có nhiễu | 577/662 (87,2%), 5 trang |
+| Đọc đúng nhãn trên ảnh chụp giả lập rộng 4000 điểm ảnh, méo phối cảnh 3% | 476/533 (89,3%), 4 trang |
+| Đọc đúng nhãn trên ảnh chụp giả lập rộng 2048 điểm ảnh, méo phối cảnh 3% | 448/533 (84,1%), 4 trang |
+
+Riêng phần sang trang còn được thử trên một bộ 3 tờ tự vẽ, mỗi lần một kiểu ghi, mạch phải đi đủ mọi nhánh qua các tờ mới tính là đạt:
+
+| Loại file | Số kiểu đạt |
+|---|---|
+| File CAD | 130/132. Hai kiểu chưa đạt là `101-2/1` và `2;1` |
+| Bản scan giả lập 200 dpi | 69/72. Ba kiểu chưa đạt dùng dấu `#`, `*`, `[ ]` mà bộ đọc ảnh không có |
 
 Ảnh scan và ảnh chụp ở trên được tạo bằng máy tính từ file PDF, chưa phải ảnh chụp thật.
 
