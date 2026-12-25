@@ -80,3 +80,30 @@ test('bản scan: đọc đủ dấu _ và = trong địa chỉ, dấu gạch d�
 test('địa chỉ có số cột không đọc được vẫn dẫn tới đúng tờ', () => {
   const [r] = readRef('Q1.TRIP_8=E02/25.'); assert.equal(r.loc, '=E02'); assert.equal(r.page, 25); assert.equal(r.col, null); assert.equal(r.name, 'Q1.TRIP_8');
 });
+
+test('bản scan có chữ dính liền nhau: vẫn là một dòng, địa chỉ không bị cắt đôi', () => {
+  const { sheets } = baysOf(r => `${r.name.replace('TRIP', 'TRIPL')}=${r.g}/${r.no}.${r.col}`), tight = s => { const a = s.indexOf('TRIPL'); return a < 0 ? 0 : i => (i >= a && i < a + 4 ? -0.1 : 2); };
+  const R = [0, 2].map(i => readPhoto(photo(asStrokes(sheets[i], tight), 8))), M = model(R), T = R.map(r => r.texts.map(t => t.s).filter(s => /=E0\d\/25/.test(s)));
+  for (const l of T) { assert.equal(l.length, 2, T.flat().join(' | ')); for (const s of l) assert.match(s, /^Q[12]\.TR..?L_8=E0[12]\/25\.[56]$/); } // chữ cái dính nhau có thể đọc nhầm một chữ, nhưng dòng không bị cắt mất phần tên
+  const L = M.refs.filter(r => r.to); assert.equal(L.length, 4); for (const r of L) { assert.equal(r.to.p, 1 - r.p); assert.equal(M.refs[r.to.ref].text.slice(0, 2), r.text.slice(0, 2)); }
+});
+
+test('hai tờ cùng số 25 của hai ngăn, mỗi cặp địa chỉ có một tên bị đọc sai: vẫn nối đúng cặp, có đánh dấu cần kiểm tra', () => {
+  const { sheets } = baysOf(), say = (r, a, b) => ({ ...r, dxf: undefined, texts: r.texts.map(t => ({ ...t, c: 90, s: t.s === a ? b : t.s })) });
+  const M = model([say(sheets[0], 'Q1.TRIP_8=E02/25.6', 'Q1.TRP_8=E02/25.6'), say(sheets[2], 'Q2.TRIP_8=E01/25.6', 'Q2.TRP_8=E01/25.6')]);
+  assert.deepEqual(M.sheet, [25, 25]); const L = M.refs.filter(r => r.to).map(r => [r.p, r.text, r.to.p, M.refs[r.to.ref].text, r.sure]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1));
+  assert.deepEqual(L, [[0, 'Q1.TRP_8=E02/25.6', 1, 'Q1.TRIP_8=E01/25.5', false], [0, 'Q2.TRIP_8=E02/25.5', 1, 'Q2.TRP_8=E01/25.6', false], [1, 'Q1.TRIP_8=E01/25.5', 0, 'Q1.TRP_8=E02/25.6', false], [1, 'Q2.TRP_8=E01/25.6', 0, 'Q2.TRIP_8=E02/25.5', false]]);
+});
+
+test('chỉ mở vài tờ trong bộ: tờ nào có thì nối đúng, tờ nào thiếu thì báo thiếu chứ không nối sang tờ khác', () => {
+  for (const style of [undefined, r => `${r.name}${r.own ? '' : r.g}/${r.no}.${r.col}`]) { // kiểu thứ hai: tờ cùng nhóm thì không ghi nhóm
+   const { sheets, ends } = baysOf(style), n = sheets.length;
+   for (let k = 1; k < 1 << n; k++) {
+     const S = [...sheets.keys()].filter(i => k >> i & 1); if (S.length === n) continue; const M = model(S.map(i => sheets[i]));
+     for (const e of ends.filter(e => e.to != null && S.includes(e.p))) {
+       const t = ends[e.to], r = refOf(M, { ...e, p: S.indexOf(e.p) }), at = `mở trang ${S.map(i => i + 1)}: ${e.text}`; assert.ok(r, at + ' không thấy'); const q = r.to && M.nodes[r.to.n];
+       if (S.includes(t.p)) assert.ok(q && q.p === S.indexOf(t.p) && Math.hypot(q.x - t.x, q.y - t.y) < 3, at + ' nối sai'); else { assert.equal(r.to, null, at + ' nối nhầm sang ' + (q && S[q.p] + 1)); assert.equal(r.miss, 'page', at); }
+     }
+   }
+  }
+});

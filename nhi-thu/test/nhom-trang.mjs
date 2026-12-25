@@ -17,13 +17,13 @@ export function baysOf(ref = r => `${r.name}=${r.g}/${r.no}.${r.col}`) {
     return p;
   }), ends = [];
   const label = (p, s, x, y, up) => p.texts.push({ s, x: x + 1, y: up ? y : y + widthOf(s, 2.2), w: widthOf(s, 2.2), h: 2.2, ang: -Math.PI / 2 }); // sát đáy mũi tên, đọc từ dưới lên
-  const goal = (name, to) => (typeof to === 'string' ? name + to : ref({ name, g: '=' + SHEETS[to[0]][0], no: SHEETS[to[0]][1], col: to[1] }).replace('==', '='));
+  const goal = (name, to, from) => (typeof to === 'string' ? name + to : ref({ name, g: '=' + SHEETS[to[0]][0], no: SHEETS[to[0]][1], col: to[1], own: SHEETS[to[0]][0] === SHEETS[from[0]][0] }).replace('==', '=')); // own: hai tờ cùng một nhóm
   for (const [name, a, b] of SIGNALS) {
-    { const p = pens[a[0]], c = a[1], x = colX(c), t = goal(name, b);
+    { const p = pens[a[0]], c = a[1], x = colX(c), t = goal(name, b, a);
       p.text('+110VDC', x, 58, { a: 'm', h: 2 }); p.column(x, 60, 170, [['term', 72, 'X1:' + c], ['no', 95, 'S' + c, '13', '14'], ['term', 130, 'X1:' + (c + 10)]]); p.wire(String(120 + c), x, 150);
       p.poly([[x, 170], [x - 1.1, 173], [x + 1.1, 173]], { fill: true }); label(p, t, x, 173.4, false); ends.push({ p: a[0], x, y: 170, name, text: t, to: typeof b === 'string' ? null : ends.length + 1 }); }
     if (typeof b === 'string') continue;
-    const p = pens[b[0]], c = b[1], x = colX(c), t = goal(name, a);
+    const p = pens[b[0]], c = b[1], x = colX(c), t = goal(name, a, b);
     p.column(x, 100, 215, [['term', 120, 'X1:' + (c + 20)], ['no', 140, 'Q' + c, '33', '34'], ['coil', 170, 'K' + (30 + c)], ['term', 192, 'X1:' + (c + 30)]]); p.text('-110VDC', x, 220, { a: 'm', h: 2 });
     p.poly([[x, 100], [x - 1.1, 97], [x + 1.1, 97]], { fill: true }); label(p, t, x, 96.6, true); ends.push({ p: b[0], x, y: 100, name, text: t, to: ends.length - 1 });
   }
@@ -32,7 +32,7 @@ export function baysOf(ref = r => `${r.name}=${r.g}/${r.no}.${r.col}`) {
 }
 
 /** Thay mọi chữ bằng nét vẽ, như PDF in từ phần mềm CAD dùng phông nét: trong file không còn chữ nào. */
-export const asStrokes = r => ({ ...r, dxf: undefined, texts: [], paths: [...r.paths, ...r.texts.flatMap(t => { const w = widthOf(t.s, t.h), k = Math.min(1, t.w / w), q = net(t.s, { x: 0, y: 0, h: t.h }), c = Math.cos(t.ang), z = Math.sin(t.ang); return q.paths.map(l => ({ pts: l.map(([a, b]) => [t.x + a * k * c - b * z, t.y + a * k * z + b * c]), closed: false, curve: false, stroke: true, fill: false, lw: 0.2, dash: false })); })] });
+export const asStrokes = (r, gap) => ({ ...r, dxf: undefined, texts: [], paths: [...r.paths, ...r.texts.flatMap(t => { const w = widthOf(t.s, t.h), k = Math.min(1, t.w / w), q = net(t.s, { x: 0, y: 0, h: t.h, gap: (typeof gap === 'function' && gap(t.s)) || 2 }), c = Math.cos(t.ang), z = Math.sin(t.ang); return q.paths.map(l => ({ pts: l.map(([a, b]) => [t.x + a * k * c - b * z, t.y + a * k * z + b * c]), closed: false, curve: false, stroke: true, fill: false, lw: 0.2, dash: false })); })] });
 
 /** PDF tối thiểu chỉ gồm nét và vùng tô. */
 export function strokePdf(sheets) {

@@ -47,13 +47,14 @@ export function findTextLines(b0, w, h) {
     return touch;
   };
   const rods = [[], []]; // vạch nằm dọc theo chiều đọc (0: chữ ngang, 1: chữ dựng đứng): dấu gạch dưới, dấu bằng, dấu trừ dài
-  const big = [], small = [], tiny = []; // tiny: đốm rất nhỏ, chỉ dùng khi ghép được thành dấu hai chấm
+  const big = [], long = [], small = [], tiny = []; // long: mảng dài bằng nhiều chữ cái. tiny: đốm rất nhỏ, chỉ dùng khi ghép được thành dấu hai chấm
   const corner = c => { const s = Math.max(1, Math.floor(0.12 * (c.x1 - c.x0 + 1))); for (const x0 of [c.x0, c.x1 - s + 1]) for (const y0 of [c.y0, c.y1 - s + 1]) for (let y = y0; y < y0 + s; y++) for (let x = x0; x < x0 + s; x++) if (b[y * w + x]) return true; return false; };
   for (const c of comps) {
     if (!c) continue;
     const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1, S = Math.max(bw, bh), fill = c.n / (bw * bh);
     c.w = bw; c.h = bh; c.cx = (c.x0 + c.x1 + 1) / 2; c.cy = (c.y0 + c.y1 + 1) / 2;
     const foot = c.cy > 0.85 * h ? 1.4 : 1; // số tờ trong khung tên hay viết to hơn chữ trên mạch
+    if (S > 1.9 * foot * u0 && S < 8 * u0 && Math.min(bw, bh) > 0.6 * u0 && Math.min(bw, bh) < 1.5 * foot * u0 && S > 1.4 * Math.min(bw, bh) && fill > 0.15 && fill < 0.6) { long.push(c); continue; }
     if (S > 2.6 * foot * u0 || ((S > 0.7 * u0 || Math.min(bw, bh) <= 0.4 * sw) && fringe(c))) continue; // vệt mảnh của dây mà dính vào số 13 thì thành I13
     if (c.n < 0.25 * sw * sw) { if (c.n >= 3 && S >= 2) tiny.push(c); continue; }
     if (fill > (Math.min(bw, bh) <= 1.2 * sw + 1 ? 0.45 : 0.6) && Math.min(bw, bh) <= 1.8 * sw + 1 && S > 1.5 * Math.min(bw, bh) && S >= 0.25 * u0 && S <= 1.3 * u0) rods[bw > bh ? 0 : 1].push(c);
@@ -89,16 +90,28 @@ export function findTextLines(b0, w, h) {
   /** Khoảng hở p..q giữa hai chữ được lấp bằng các dấu, chỗ trống giữa các dấu không quá lim. Trước và sau dấu bằng có thể thêm một dấu cách (TRIP_8 =E02/25.6). */
   const spanned = (up, p, q, t, d, lim) => { let at = p, eq = false; const R = signsIn(up, p, q, t, d), far = 1.15 * (d - t); for (const r of R) { const e = r.s === '='; if (!r.s || r.s === '^' && !up || r.a - at > (e || eq ? far : lim)) return false; at = Math.max(at, r.z); eq = e; } return R.length > 0 && q - at <= (eq ? far : lim); };
   const near = c => { const r = [], X = Math.floor(c.cx / cell), Y = Math.floor(c.cy / cell); for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) r.push(...(G.get(`${X + i},${Y + j}`) || [])); return r; };
+  /** Hai mảng nét có nối tiếp nhau thành một dòng chữ không. */
+  const joins = (a, c, up) => {
+    const [a0, a1, c0, c1, p, q, A, C] = up ? [a.x0, a.x1, c.x0, c.x1, a.cy < c.cy ? a.y1 : c.y1, a.cy < c.cy ? c.y0 : a.y0, a.w, c.w] : [a.y0, a.y1, c.y0, c.y1, a.cx < c.cx ? a.x1 : c.x1, a.cx < c.cx ? c.x0 : a.x0, a.h, c.h];
+    const ov = Math.min(a1, c1) - Math.max(a0, c0) + 1, H = Math.max(A, C), m = Math.min(A, C), gap = q - p - 1;
+    if (m < 0.42 * H || ov < 0.75 * m || gap > 2.8 * H || gap < -0.35 * H) return false;
+    const lim = (up ? 0.42 : 0.62) * H, lo = Math.max(a0, c0), hi = Math.min(a1, c1);
+    return gap <= lim || (gap <= 1.15 * H && (up ? bridge(lo - 0.1 * H, p, hi + 0.1 * H, q) : bridge(p, lo + 0.1 * H, q, hi + 0.1 * H))) || spanned(up, p + 1, q, lo, hi + 1, lim);
+  };
+  /**
+   * Nhiều chữ cái dính liền nhau (TRIP, KT7) là một mảng dài. Chỉ nhận khi nó nối tiếp một chữ rời cao đúng bằng nó,
+   * và cắt ngang ở ba độ cao đều gặp nhiều nét như một dãy chữ. Khung chữ nhật của cuộn dây, cầu chì chỉ gặp hai cạnh.
+   */
+  const word = (c, up) => {
+    const L = up ? c.h : c.w, T = up ? c.w : c.h, on = (r, k) => lab[(c.y0 + (up ? k : r)) * w + c.x0 + (up ? r : k)] === c.id, e = Math.ceil(sw), row = f => Math.floor(f * T);
+    const runs = [0.3, 0.5, 0.7].map(f => { let n = 0; for (let k = 0; k < L; k++) if (on(row(f), k) && !(k && on(row(f), k - 1))) n++; return n; }), full = side => { let n = 0; for (let k = 0; k < L; k++) for (let i = 0; i <= e; i++) if (on(side ? T - 1 - i : i, k)) { n++; break; } return n > 0.9 * L; };
+    return Math.min(...runs) >= Math.max(2, (0.6 * L) / T) && runs[0] + runs[1] + runs[2] >= (2.8 * L) / T && !(full(0) && full(1));
+  };
+  const level = (a, c, up) => { const [a0, a1, c0, c1] = up ? [a.x0, a.x1, c.x0, c.x1] : [a.y0, a.y1, c.y0, c.y1], e = 0.18 * (c1 - c0 + 1) + 1; return Math.abs(a0 - c0) <= e && Math.abs(a1 - c1) <= e; };
+  for (const c of long.filter(c => { const up = c.h > c.w; return word(c, up) && near(c).some(a => level(a, c, up) && joins(a, c, up)); })) { big.push(c); put(c); }
   const link = up => {
     const par = new Map(big.map(c => [c.id, c.id])), find = x => { while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
-    for (const a of big) for (const c of near(a)) {
-      if (c.id <= a.id) continue;
-      const [a0, a1, c0, c1, p, q, A, C] = up ? [a.x0, a.x1, c.x0, c.x1, a.cy < c.cy ? a.y1 : c.y1, a.cy < c.cy ? c.y0 : a.y0, a.w, c.w] : [a.y0, a.y1, c.y0, c.y1, a.cx < c.cx ? a.x1 : c.x1, a.cx < c.cx ? c.x0 : a.x0, a.h, c.h];
-      const ov = Math.min(a1, c1) - Math.max(a0, c0) + 1, H = Math.max(A, C), m = Math.min(A, C), gap = q - p - 1;
-      if (m < 0.42 * H || ov < 0.75 * m || gap > 2.8 * H || gap < -0.35 * H) continue;
-      const lim = (up ? 0.42 : 0.62) * H, lo = Math.max(a0, c0), hi = Math.min(a1, c1); if (gap > lim && !(gap <= 1.15 * H && (up ? bridge(lo - 0.1 * H, p, hi + 0.1 * H, q) : bridge(p, lo + 0.1 * H, q, hi + 0.1 * H))) && !spanned(up, p + 1, q, lo, hi + 1, lim)) continue;
-      par.set(find(a.id), find(c.id));
-    }
+    for (const a of big) for (const c of near(a)) if (c.id > a.id && joins(a, c, up)) par.set(find(a.id), find(c.id));
     const g = new Map(); for (const c of big) { const r = find(c.id); if (!g.has(r)) g.set(r, []); g.get(r).push(c); }
     return g.values();
   };

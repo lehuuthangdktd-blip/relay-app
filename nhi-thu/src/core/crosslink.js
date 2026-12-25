@@ -9,7 +9,7 @@ import { PASS_COST } from './analyze.js';
 import { key, wireKey, sourceOf, sameWire, wireName, norm } from './labels.js';
 import { zoneFit } from './sheets.js';
 import { gridOf } from './naming.js';
-import { nearly } from './respell.js';
+import { nearly, akin } from './respell.js';
 import { signalKey } from './groups.js';
 
 const pairKey = (a, b) => (a < b ? a + '-' + b : b + '-' + a);
@@ -84,7 +84,7 @@ function pairRefs({ M, opposed, shorted, byLabel, pageOf, together }) {
     for (const g of r.goals) for (const j of by.get(g) || []) {
       const q = R[j]; if (j <= i || !q.goals.includes(r.p) || r.net === q.net || opposed(r.net, q.net)) continue;
       const same = alike(r.labels, q.labels), named = r.name && q.name && key(r.name) === key(q.name) || r.sign && q.sign && key(r.sign) === key(q.sign), a = numbersOf(r.labels), b = numbersOf(q.labels);
-      const blur = !same && !named && (scan(r.p) || scan(q.p)) && (a.some(x => b.some(y => nearly(x, y))) || !!r.name && !!q.name && nearly(key(r.name), key(q.name))), clash = !same && !named && !blur && a.some(x => b.some(y => signal.has(x) === signal.has(y))); // số dây so với số dây, tên tín hiệu so với tên tín hiệu. 133 và 139 trên bản scan: nhiều khả năng là một số bị đọc sai
+      const blur = !same && !named && (scan(r.p) || scan(q.p)) && (a.some(x => b.some(y => nearly(x, y))) || !!r.name && !!q.name && akin(key(r.name), key(q.name))), clash = !same && !named && !blur && a.some(x => b.some(y => signal.has(x) === signal.has(y))); // số dây so với số dây, tên tín hiệu so với tên tín hiệu. 133 và 139 trên bản scan: nhiều khả năng là một số bị đọc sai
       const near = together(r.p, q.p), w = near ? 1 : 0.3; // hai ngăn lộ thường dùng lại cùng số dây, nên khác ngăn thì số dây giống hay khác đều nói lên rất ít
       if (clash && near && (elsewhere(r, q.p, q.net) || elsewhere(q, r.p, r.net))) continue;
       const pole = shorted(r.net, q.net); if (pole && !same && !named) continue;
@@ -120,7 +120,7 @@ function oneWayRefs({ M, byLabel, pageOf, opposed, shorted, together }) {
   const ends = p => (free[p] ||= [...M.pages[p].loose.filter(l => inside(p, l)).map(l => M.firstNode[p] + l.n), ...M.els.filter(e => e.p === p && e.type === 'terminal' && M.adj[e.pins[0].n].length <= 1).map(e => e.pins[0].n), ...(M.pages[p].ends || []).filter(e => e.flag || e.ring || e.box1).map(e => M.firstNode[p] + e.n)]); // khung, vòng tròn ở cuối dây mà không đọc được chữ bên trong
   for (const r of M.refs) {
     if (r.to) continue;
-    const link = (b, sure, why, by) => { r.to = { p: M.nodes[b].p, n: b }; r.goal = r.to.p; r.sure = sure; r.why = why; r.by = by; taken.add(b); M.links.push({ a: r.n, b, type: 'xref', cost: PASS_COST.xref + (sure ? 0.5 : 2.5), sure, label: r.text, la: r.text, why, by, ref: r.id }); return true; };
+    const link = (b, ok, why, by) => { const sure = ok && !r.soft; r.to = { p: M.nodes[b].p, n: b }; r.goal = r.to.p; r.sure = sure; r.why = why; r.by = by; taken.add(b); M.links.push({ a: r.n, b, type: 'xref', cost: PASS_COST.xref + (sure ? 0.5 : 2.5), sure, label: r.text, la: r.text, why, by, ref: r.id }); return true; };
     const near = (l, q) => l.map(n => ({ n, f: zoneFit(r, gridOf(M.pages[q].grid, M.nodes[n].x, M.nodes[n].y)) })).sort((a, b) => b.f - a.f)[0].n;
     const done = r.goals.some(q => {
       if (!M.pages[q]) return false;

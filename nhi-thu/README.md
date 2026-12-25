@@ -156,10 +156,12 @@ Riêng phần sang trang còn được thử trên một bộ 3 tờ tự vẽ, 
 | PDF chữ vẽ bằng nét, phông kiểu `simplex.shx` | 630/630 | 0 |
 | PDF chữ vẽ bằng nét, phông kiểu ISO 3098 | 630/630 | 0 |
 | DXF, chữ thật và chữ đã bị phá thành nét | 366/366 mỗi loại | 0 |
-| Bản scan giả lập 300 dpi, 5 kiểu ghi, 3 kiểu chữ | 618/628 (98,4%) | 4, trong đó 2 chỗ có đánh dấu vàng |
-| Bản scan giả lập 200 dpi | 88/90 | 2, đều có đánh dấu vàng |
+| Bản scan giả lập 300 dpi, 5 kiểu ghi, 4 kiểu chữ | 627/628 | 0 |
+| Bản scan giả lập 200 dpi | 88/90 | 1, có đánh dấu vàng |
 
-Bộ 60 tờ chữ vẽ bằng nét mở xong trong khoảng 4 giây trên máy tính thử.
+Thử thêm trường hợp chỉ mở từ 2 đến 5 tờ bất kỳ trong bộ, với file CAD: 5988/5992 chỗ có đủ hai tờ được nối đúng. Khi tờ đích không được mở, có 9 chỗ bị nối tạm sang tờ khác, đều có đánh dấu vàng. Nên mở cả bộ cùng lúc.
+
+Bộ 60 tờ chữ vẽ bằng nét mở xong trong khoảng 4 giây, bộ 200 tờ trong khoảng 10 giây trên máy tính thử.
 
 Ảnh scan và ảnh chụp ở trên được tạo bằng máy tính từ file PDF, chưa phải ảnh chụp thật.
 
@@ -168,7 +170,7 @@ Bộ 60 tờ chữ vẽ bằng nét mở xong trong khoảng 4 giây trên máy 
 - Mạch bên trong rơ le số, PLC không có trên bản vẽ. Khi đường mạch đi qua các thiết bị này, phần bên trong được ghi là phỏng đoán.
 - Ký hiệu vẽ riêng của từng hãng có thể không nhận ra, khi đó đường mạch bị đứt tại ký hiệu và cần nối tay.
 - Dây vẽ liền phía sau tiếp điểm làm tiếp điểm bị bỏ qua.
-- Trên bản scan, chữ đè lên nét vẽ hoặc hai nhãn đè lên nhau hay bị đọc sai.
+- Trên bản scan, chữ đè lên nét vẽ, hai nhãn đè lên nhau hoặc các chữ cái dính liền nhau hay bị đọc sai.
 - Các tủ có sơ đồ khác nhau nhưng dùng trùng số dây không tự chia cụm được, phải khai báo trong "Cụm trang theo tủ".
 - Nhãn chỉ có chữ (ví dụ TRIP) chỉ được nối khi có mặt ở đúng hai đầu dây hở, và luôn đánh dấu vàng. Tên chân (BO1, COM2) và số dây có một hoặc hai chữ số không tự nối, cần nối tay.
 - Mũi tên sang trang không ghi chữ gì thì ứng dụng không biết trang đích, cần nối tay.

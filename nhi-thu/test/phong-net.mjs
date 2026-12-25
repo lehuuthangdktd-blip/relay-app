@@ -12,11 +12,11 @@ const G = {
 const L = Object.fromEntries(Object.entries(G).map(([c, s]) => [c, s.split('|').map(l => l.split(' ').map(p => p.split(',').map(Number)))]));
 const wide = c => (c === '.' || c === ':' ? 0.4 : c === 'J' ? 3 : 4);
 
-/** Các nét của một chuỗi: chân chữ bắt đầu ở (x, y), chữ hoa cao h, đọc theo góc ang (y hướng xuống). gap: khoảng hở giữa hai chữ theo lưới. */
+/** Các nét của một chuỗi: chân chữ bắt đầu ở (x, y), chữ hoa cao h, đọc theo góc ang (y hướng xuống). gap: khoảng hở giữa hai chữ theo lưới, hoặc hàm (vị trí) => khoảng hở. */
 export function net(s, { x, y, h, ang = 0, gap = 2 }) {
-  const k = h / 6, c = Math.cos(ang), z = Math.sin(ang), out = []; let at = 0;
-  for (const ch of s) { if (ch === ' ') { at += 4 + gap; continue; } const l = L[ch]; if (!l) throw new Error('phông thử không có ký tự ' + ch); for (const q of l) out.push(q.map(([a, b]) => { const u = (at + a) * k, v = -b * k; return [x + u * c - v * z, y + u * z + v * c]; })); at += wide(ch) + gap; }
-  return { paths: out, w: Math.max(0, at - gap) * k };
+  const k = h / 6, c = Math.cos(ang), z = Math.sin(ang), out = []; let at = 0, sp = 0;
+  for (const [i, ch] of [...s].entries()) { sp = typeof gap === 'function' ? gap(i) : gap; if (ch === ' ') { at += 4 + sp; continue; } const l = L[ch]; if (!l) throw new Error('phông thử không có ký tự ' + ch); for (const q of l) out.push(q.map(([a, b]) => { const u = (at + a) * k, v = -b * k; return [x + u * c - v * z, y + u * z + v * c]; })); at += wide(ch) + sp; }
+  return { paths: out, w: Math.max(0, at - sp) * k };
 }
 /** Bề rộng của chuỗi khi viết bằng phông này. */
 export const widthOf = (s, h, gap = 2) => net(s, { x: 0, y: 0, h, gap }).w;

@@ -20,6 +20,9 @@ same.get('.').push('/'); same.get('/').push('.');
 /** Hai chữ có thể là một, chỉ lệch nhau đúng một ký tự do đọc nhầm (133 và 139 cũng tính, vì nét bị đứt hoặc dính). */
 export const nearly = (a, b) => a !== b && a.length === b.length && a.length > 1 && [...a].filter((c, i) => c !== b[i]).length === 1;
 
+/** Như trên, thêm trường hợp một ký tự bị mất hoặc thừa ra: hai chữ dính nhau hay bị đọc thành một (TRIP_8 thành TRP_8). */
+export const akin = (a, b) => { if (nearly(a, b)) return true; const [s, l] = a.length < b.length ? [a, b] : [b, a]; if (l.length - s.length !== 1 || s.length < 4) return false; let i = 0; while (i < s.length && s[i] === l[i]) i++; return s.slice(i) === l.slice(i + 1); };
+
 /** Các cách đọc khác của một chữ: thay một ký tự dễ nhầm, hoặc thêm một dấu bị mất. */
 export function variants(s) {
   const out = new Set(); if (s.length > 40) return [];
