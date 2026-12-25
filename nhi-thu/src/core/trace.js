@@ -394,8 +394,10 @@ export function pinText(s) {
   if (a && b) return a === b ? a : `${a}-${b}`;
   const q = a || b; return !q || (s.s || '').endsWith(':' + q) ? '' : q;
 }
-/** "trang 5", kèm số tờ ghi ở khung tên khi khác thứ tự trang trong file. */
-export const pageName = (M, p) => `trang ${p + 1}` + (M.sheet?.[p] != null && M.sheet[p] !== p + 1 ? ` (tờ ${M.sheet[p]})` : '');
+/** Tên tờ như ghi trên bản vẽ: "=E02/25" khi bộ bản vẽ chia nhóm, "tờ 25" khi không, để trống khi không đọc được. */
+export function sheetName(M, p) { const n = M.sheet?.[p], g = M.X?.byGroup && M.X.place[p]; return n == null ? '' : g ? `${g}/${n}` : `tờ ${n}`; }
+/** "trang 5", kèm tên tờ ghi ở khung tên khi khác thứ tự trang trong file. */
+export const pageName = (M, p) => (s => `trang ${p + 1}` + (s && s !== `tờ ${p + 1}` ? ` (${s})` : ''))(sheetName(M, p));
 
 /** Căn cứ để đi tiếp ở chỗ khác. */
 export function jumpText(s) {
@@ -414,10 +416,14 @@ export function doubt(s) {
   const w = { clash: 'số dây ghi ở hai đầu khác nhau', mark: 'hai đầu dây ghi cùng một chữ nhưng không ghi số tờ', read: 'chữ chỉ sang trang trên bản scan không rõ', blur: 'số dây ở hai đầu đọc lệch nhau một ký tự', order: 'nhiều dây cùng ghi tờ này nên nối theo thứ tự trên bản vẽ', zone: 'tờ kia không ghi ngược lại, đây là đầu dây duy nhất ở ô được chỉ', label: 'tờ kia không ghi ngược lại', terminal: 'tờ kia không ghi ngược lại' }[s.why];
   return `${w || { terminal: 'suy luận theo tên cực trùng nhau', samelabel: 'suy luận theo số dây trùng nhau', samename: 'suy luận theo tên trùng nhau', address: 'suy luận theo địa chỉ ghi ở đầu dây' }[s.how] || 'suy luận'}, cần kiểm tra`;
 }
+/** Tên tờ mà một địa chỉ cần tới: "tờ =E02/25" hoặc "tờ 25". Không ghi nhóm thì là cùng nhóm với trang đang xem. */
+export const wanted = (M, r) => (g => `tờ ${g ? g + '/' : ''}${r.page}`)(/=[^+&]+/.exec(r.loc || '')?.[0] || (M.X.byGroup && M.X.place[r.p]) || '');
+/** Các tờ của nhóm đó đang có trong file: "21 đến 24, 26". */
+export function sheetsOf(M, g) { const l = [...new Set(M.sheet.filter((v, p) => v != null && M.X.place[p] === g))].sort((a, b) => a - b), o = []; for (const v of l) { const z = o[o.length - 1]; if (z && z[1] === v - 1) z[1] = v; else o.push([v, v]); } return o.map(([a, b]) => (a === b ? a : b === a + 1 ? `${a}, ${b}` : `${a} đến ${b}`)).join(', '); }
 /** Vì sao một chỗ chuyển trang chưa nối được. */
 export function missText(M, r) {
   if (r.miss === 'cut') return 'chỗ nối đã được bỏ bằng tay';
-  if (r.miss === 'page' || r.goal == null) return `tờ ${r.page} không có trong file này`;
+  if (r.miss === 'page' || r.goal == null) return `${wanted(M, r)} không có trong file này`;
   return `chưa tìm được đầu dây nối tiếp ở ${pageName(M, r.goal)}`;
 }
 

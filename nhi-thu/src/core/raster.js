@@ -253,6 +253,8 @@ export function vectorize(b0, w, h, { boxes = [], unit = 0 } = {}) {
     }
     line(...s, sw);
   }
+  // vạch nằm trọn trong một ô chữ là nét chữ còn sót (hai số 4 in dính nhau thành một vạch dài), không phải dây
+  const inText = p => boxes.some(([x0, y0, x1, y1]) => p.pts.every(([x, y]) => x > x0 - 1 && x < x1 + 1 && y > y0 - 1 && y < y1 + 1)); if (boxes.length) for (let i = paths.length - 1; i >= 0; i--) if (inText(paths[i])) paths.splice(i, 1);
   for (const c of circles) paths.push({ pts: discPts(c.x, c.y, c.r), closed: true, curve: true, stroke: true, fill: false, lw: sw, dash: false });
   for (const d of blobs) paths.push({ pts: discPts(d.x, d.y, d.r), closed: true, curve: true, stroke: false, fill: true, lw: 0, dash: false });
   return { w, h, paths, texts: [], unit: u, sw, slack: 1.7 * sw, circles, dots: blobs };

@@ -201,7 +201,7 @@ export function paintRefs(c, t, p, M, hot) {
   const k = an.u * t.s, m = Math.max(1.5, 0.2 * k);
   const one = (box, color, a, dash) => { boxPath(c, box, t, m); c.globalAlpha = 0.13 * a; c.fillStyle = color; c.fill(); c.globalAlpha = a; c.strokeStyle = color; c.lineWidth = Math.max(1.1, Math.min(2.2, 0.15 * k)); c.setLineDash(dash ? [4, 3] : []); c.stroke(); };
   c.save();
-  for (const q of M.X.marks[p]) one(an.texts[q.t].box, INK.page, hot ? 0.3 : 0.55);
+  for (const q of M.X.marks[p]) one(an.texts[q.t].box, q.goals.length ? INK.page : INK.warn, hot ? 0.3 : 0.55, !q.goals.length);
   const seen = new Set();
   for (const r of M.refs) { if (r.p !== p || seen.has(r.t[0])) continue; seen.add(r.t[0]); one(refBox(M, r), r.to ? INK.page : INK.warn, hot && !hot.has(r.id) ? 0.4 : 1, !r.to || !r.sure && !r.hand); }
   c.restore();

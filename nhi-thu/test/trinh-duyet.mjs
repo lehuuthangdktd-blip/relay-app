@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { warp } from '../src/core/flat.js';
 import { dxfOf } from './chung.mjs';
 import { sheetsOf } from './kieu-trang.mjs';
+import { baysOf, asStrokes, strokePdf } from './nhom-trang.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const ROOT = join(import.meta.dirname, '..'), MAU = join(ROOT, 'mau'), html = readFileSync(join(ROOT, 'index.html'));
@@ -100,6 +101,26 @@ const T = {
     await p.tap('#prev'); await still(p); assert.equal(await page(p), 0); await p.tap('#next'); await still(p); assert.equal(await page(p), 1); await p.tap('#now'); assert.match(await says(p, '#body'), /Chưa chắc chắn[\s\S]*thứ tự/); await p.tap('#now');
     const b = await p.locator('#ret').boundingBox(); assert.ok(b && b.height >= 44 && b.x + b.width < 360); await p.tap('#ret'); await still(p); assert.equal(await page(p), 0); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
     return p;
+  },
+  async 'bấm địa chỉ TÊN=NHÓM/TỜ.CỘT trên PDF chữ vẽ bằng nét: tới đúng đầu dây, quay lại được, thiếu tờ thì báo'() {
+    const { sheets, ends } = baysOf(), pdf = strokePdf(sheets.map(asStrokes)); let first;
+    for (const phone of [false, true]) {
+      const p = await open(phone ? { viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : {}); p.phone = phone; first ||= p;
+      await p.evaluate(s => { nhiThu.S.doc.cu = true; nhiThu.openList([{ name: 'nhieu-ngan.pdf', bytes: Uint8Array.from(s, c => c.charCodeAt(0)) }]); }, pdf); await p.waitForFunction(() => nhiThu.S.doc && !nhiThu.S.doc.cu && !nhiThu.S.busy, null, { timeout: 30000 }); await still(p);
+      assert.deepEqual(await linked(p), [12, 13]); assert.match(await says(p, '#pn'), /Trang 1\/5\s*=E01\/25/);
+      /** Đầu dây e có nằm trong khung nhìn của trang đang mở không. */
+      const seen = async e => { const v = await p.evaluate(([x, y, w]) => { const g = nhiThu.S.doc.pages[nhiThu.S.page], k = g.w / w, t = nhiThu.V.t; return [nhiThu.S.page, x * k * t.s + t.x, y * k * t.s + t.y, nhiThu.V.W, nhiThu.V.H]; }, [e.x, e.y, 420]); return v[0] === e.p && v[1] > 0 && v[1] < v[3] && v[2] > 0 && v[2] < v[4]; };
+      for (const i of [4, 6, 8]) { // sang ngăn khác có tờ cùng số 25, và sang tờ của nhóm thứ ba
+        const e = ends[i], t = ends[e.to]; await goPage(p, e.p); await tapText(p, e.p, e.text); assert.ok(await seen(t), `${e.text}: phải thấy đầu dây ở trang ${t.p + 1}`);
+        const back = p.locator('#ret'); assert.match(await back.innerText(), new RegExp(`Về trang ${e.p + 1}`)); if (phone) await back.tap(); else await back.click(); await still(p); assert.equal(await page(p), e.p);
+      }
+      await goPage(p, 4); await tapText(p, 4, 'Q1.TRIP_8=E02/25.6'); assert.ok(await seen(ends[5]), 'địa chỉ trong bảng tra cũng phải dẫn tới đầu dây');
+      await goPage(p, 4); await tapText(p, 4, 'Q3.KT6_A1=E02/31.4'); assert.equal(await page(p), 4); assert.match((await says(p, '#toast')) + (await says(p, phone ? '#now' : '#body')), /=E02\/31[^\n]* không có trong file này/);
+      await find(p, '=E01/25.6'); await still(p); assert.ok(await seen(ends[7]));
+      if (phone) assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 390); else { await p.waitForTimeout(400); await p.reload(); await p.waitForFunction(() => globalThis.nhiThu?.S.doc?.name.includes('nhieu-ngan') && !nhiThu.S.busy); assert.deepEqual(await linked(p), [12, 13]); }
+      if (phone) { assert.deepEqual(p.errs, []); assert.deepEqual(p.net, []); await p.ctx.close(); }
+    }
+    return first;
   },
   async 'bản vẽ mẫu mở sẵn, đi từng đoạn và sang trang'() {
     const p = await open(); assert.equal((await feeds(p)).length, 3); assert.equal(await p.locator('.run li').count(), 17);

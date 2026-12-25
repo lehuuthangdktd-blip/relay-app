@@ -1,0 +1,82 @@
+// Địa chỉ có tên nhóm bản vẽ (TÍN HIỆU=NHÓM/TỜ.CỘT): bấm hoặc gõ vào là phải tới đúng tờ của đúng ngăn, đúng đầu dây.
+// Chạy cả với chữ thật lẫn chữ vẽ bằng nét, vì PDF in từ phần mềm CAD thường không còn chữ nào.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { baysOf, asStrokes } from './nhom-trang.mjs';
+import { net } from './phong-net.mjs';
+import { photo, readPhoto } from './anh-nhom.mjs';
+import { model, run, line } from './chung.mjs';
+import { search, goalOf, addressOf, refAt } from '../src/core/model.js';
+import { learn, readRef } from '../src/core/refs.js';
+import { doubt, missText, pageName, sheetName } from '../src/core/trace.js';
+import { newBook, openBook, packBook, readStrokes, withStrokes } from '../src/core/strokes.js';
+
+const spell = (sheets, book = newBook()) => sheets.map(s => withStrokes(s, readStrokes(s, book))); // như lúc mở file: các trang dùng chung một bảng nhớ ký tự
+const refOf = (M, e) => M.refs.find(r => r.p === e.p && Math.hypot(r.x - e.x, r.y - e.y) < 3);
+/** Đầu dây nào nối sai hoặc chưa nối; mảng rỗng là đúng hết. */
+function wrong(M, ends) {
+  return ends.filter(e => e.to != null).map(e => [e, refOf(M, e), ends[e.to]]).filter(([, r, t]) => { const n = r?.to && M.nodes[r.to.n]; return !n || n.p !== t.p || Math.hypot(n.x - t.x, n.y - t.y) > 3; }).map(([e, r]) => `${e.text}: ${r ? r.text : 'không thấy'}`);
+}
+/** Số chỗ nối giữa hai ngăn khác nhau mà không dựa vào địa chỉ ghi trên bản vẽ. */
+const stray = M => M.links.filter(l => l.type !== 'xref' && M.X.place[M.nodes[l.a].p] !== M.X.place[M.nodes[l.b].p]).length;
+
+const KIEU = {
+  'TÊN=NHÓM/TỜ.CỘT': undefined, 'TÊN NHÓM/TỜ.CỘT': r => `${r.name} ${r.g}/${r.no}.${r.col}`, '=NHÓM/TỜ.CỘT, không có tên': r => `${r.g}/${r.no}.${r.col}`, 'TÊN=NHÓM/TỜ, không có cột': r => `${r.name}=${r.g}/${r.no}`,
+  '=NHÓM.TỜ.CỘT': r => `${r.name}${r.g}.${r.no}.${r.col}`, '=NHÓM+TỦ/TỜ.CỘT': r => `${r.name}${r.g}+R1/${r.no}.${r.col}`,
+};
+for (const [k, ref] of Object.entries(KIEU)) test(`kiểu ghi ${k}: tới đúng tờ của đúng ngăn, đúng đầu dây`, () => {
+  const { sheets, ends } = baysOf(ref), M = model(sheets);
+  assert.deepEqual(sheets.map((_, p) => pageName(M, p)), ['trang 1 (=E01/25)', 'trang 2 (=E01/26)', 'trang 3 (=E02/25)', 'trang 4 (=E02/26)', 'trang 5 (=E03/7)']);
+  assert.deepEqual(wrong(M, ends), []); assert.equal(stray(M), 0, 'hai ngăn giống hệt nhau, trùng cả số dây lẫn tên cực, không được nối vào nhau');
+  assert.ok(M.refs.filter(r => r.to).every(r => !doubt({ ...r, how: 'xref' })), 'hai đầu ghi địa chỉ của nhau thì là chắc chắn');
+});
+
+test('chữ vẽ bằng nét: đọc ra chữ, không coi vòng của số 6, 8, 0 là cực đấu dây, nối đúng như chữ thật', () => {
+  const { sheets, ends } = baysOf(), A = model(sheets), M = model(spell(sheets.map(asStrokes))), terms = m => m.els.filter(e => e.type === 'term' || e.type === 'terminal').length;
+  assert.deepEqual(wrong(M, ends), []); assert.deepEqual(M.refs.map(r => r.text).sort(), A.refs.map(r => r.text).sort()); assert.equal(stray(M), 0); assert.equal(terms(M), terms(A)); assert.equal(terms(A), 26);
+  assert.deepEqual(run(M, 'K36').feed.map(line), run(A, 'K36').feed.map(line)); assert.ok(run(M, 'K36').feed.some(f => f.steps.some(s => s.kind === 'jump')));
+});
+test('chữ vẽ bằng nét: file không đọc trước thì đúng là hỏng như cũ, để phép thử trên không đậu nhờ may mắn', () => {
+  const { sheets } = baysOf(); assert.equal(model(sheets.map(asStrokes)).refs.length, 0);
+});
+test('chữ vẽ bằng nét: bảng nhớ ký tự lưu lại rồi mở ra cho cùng một kết quả', () => {
+  const raws = baysOf().sheets.map(asStrokes), b = newBook(), s = l => l.map(r => r.texts.map(t => t.s)); spell(raws, b); const c = packBook(b), first = s(spell(raws, b));
+  assert.deepEqual(s(spell(raws, openBook(JSON.parse(JSON.stringify(c))))), first); assert.ok(JSON.stringify(c).length < 20000);
+});
+
+test('gõ địa chỉ, tên tín hiệu hoặc cả hai vào ô tìm: tới đúng đầu dây', () => {
+  const { sheets, ends } = baysOf(), M = model(sheets), at = q => { const h = search(M, q)[0]; return h && [h.kind, h.p + 1, h.kind === 'net' ? h.label : h.at || '']; };
+  assert.deepEqual(at('=E02/25.6'), ['net', 3, 'Q1.TRIP_8']); assert.deepEqual(at('Q1.TRIP_8=E02/25.6'), ['net', 3, 'Q1.TRIP_8']); assert.deepEqual(at('e02/25.6'), ['net', 3, 'Q1.TRIP_8']); assert.deepEqual(at('Q2.TRIP_8=E01/25.6'), ['net', 1, 'Q2.TRIP_8']);
+  assert.deepEqual(at('=E02/26'), ['page', 4, '']); assert.deepEqual(at('=E01/26.8'), ['page', 2, '8']); assert.deepEqual(search(M, '=E02/31'), []);
+  const l = search(M, 'Q1.TRIP_8').filter(h => h.kind === 'net'); assert.deepEqual(l.map(h => [h.p + 1, h.what]).sort(), [[1, 'tín hiệu'], [3, 'tín hiệu']]);
+  assert.deepEqual(addressOf(M, '=E02/25.6').goals, [2]); assert.equal(sheetName(M, 2), '=E02/25'); assert.equal(addressOf(M, 'X1:7'), null);
+  // chạm thẳng vào chữ địa chỉ trên bản vẽ
+  for (const e of ends) { const t = M.pages[e.p].texts.find(t => t.s === e.text), k = refAt(M, e.p, t.cx, t.cy, 1); assert.equal(k?.ref?.text, e.text); }
+});
+test('địa chỉ ghi ở chỗ không có dây (bảng tra, chú thích): vẫn dẫn tới đúng đầu dây cùng tên tín hiệu', () => {
+  const { sheets, ends } = baysOf(), M = model(sheets), t = M.pages[4].texts.find(t => t.s === 'Q1.TRIP_8=E02/25.6'), k = refAt(M, 4, t.cx, t.cy, 1); assert.ok(k.mark);
+  const g = goalOf(M, k.mark, 4), e = ends.find(e => e.p === 2 && e.name === 'Q1.TRIP_8'); assert.equal(g.p, 2); assert.ok(Math.hypot(g.ref.x - e.x, g.ref.y - e.y) < 3);
+});
+test('tờ được chỉ tới không có trong file: nói rõ thiếu tờ nào, không nối bừa sang tờ cùng số của ngăn khác', () => {
+  const { sheets, ends } = baysOf(), M = model(sheets), r = refOf(M, ends.at(-1)); assert.equal(r.to, null); assert.equal(r.miss, 'page'); assert.match(missText(M, r), /=E02\/31/);
+  const cut = sheets.filter((_, p) => p !== 2), N = model(cut), lost = ends.filter(e => e.p !== 2 && e.to != null && ends[e.to].p === 2); assert.ok(lost.length > 2); // bỏ tờ =E02/25: tờ =E01/25 cùng số, cùng cột, cùng số dây vẫn còn
+  for (const e of lost) { const r = refOf(N, { ...e, p: e.p > 2 ? e.p - 1 : e.p }); assert.equal(r.to, null, e.text); assert.match(missText(N, r), /=E02\/25/); } assert.equal(stray(N), 0);
+});
+test('chỉ một chữ thì mọi địa chỉ cùng kiểu, kể cả của ngăn khác, được hiểu theo', () => {
+  const odd = r => `${r.name}_${r.g.slice(1)}_S${r.no}`, { sheets, ends } = baysOf(odd), M = model(sheets); assert.equal(M.refs.filter(r => r.to).length, 0); // kiểu ghi không có trong quy tắc nào
+  const e = ends[4], t = M.pages[e.p].texts.find(t => t.s === e.text), k = learn(e.text, 25, '=E02'); assert.ok(k.rx && k.rg);
+  const N = model(sheets, { refs: [{ s: e.text, to: 25, loc: '=E02', p: e.p, x: t.cx, y: t.cy, rx: k.rx, rg: k.rg }] }); assert.deepEqual(wrong(N, ends), []); assert.equal(stray(N), 0);
+});
+
+test('bản scan: đọc đủ dấu _ và = trong địa chỉ, dấu gạch dưới không thành dây, nối đúng hai ngăn', () => {
+  const { sheets } = baysOf(), R = [0, 2].map(i => readPhoto(photo(asStrokes(sheets[i]), 8))), M = model(R), T = R.map(r => r.texts.map(t => t.s));
+  for (const [i, s] of [[0, 'Q1.TRIP_8=E02/25.6'], [0, 'Q2.TRIP_8=E02/25.5'], [1, 'Q1.TRIP_8=E01/25.5'], [1, 'Q2.TRIP_8=E01/25.6'], [0, '=E01'], [1, '=E02']]) assert.ok(T[i].includes(s), `trang ${i + 1} không đọc được ${s}: ${T[i].filter(t => /[=_]/.test(t)).join(' | ')}`);
+  const near = M.refs.filter(r => r.to).map(r => `${r.p + 1} ${r.text} > ${r.to.p + 1} ${M.refs[r.to.ref].text}`).sort();
+  assert.deepEqual(near, ['1 Q1.TRIP_8=E02/25.6 > 2 Q1.TRIP_8=E01/25.5', '1 Q2.TRIP_8=E02/25.5 > 2 Q2.TRIP_8=E01/25.6', '2 Q1.TRIP_8=E01/25.5 > 1 Q1.TRIP_8=E02/25.6', '2 Q2.TRIP_8=E01/25.6 > 1 Q2.TRIP_8=E02/25.5']);
+  // không còn mẩu nét nào trong vùng chữ địa chỉ: dấu gạch dưới sót lại sẽ thành một sợi dây ngắn giữ mất địa chỉ
+  for (const r of R) for (const t of r.texts.filter(t => /TRIP_8=/.test(t.s))) assert.equal(r.paths.filter(p => p.pts.every(([x, y]) => x > t.x - 1.4 * t.h && x < t.x + 0.4 * t.h && y > t.y - t.w && y < t.y)).length, 0, t.s);
+});
+
+test('địa chỉ có số cột không đọc được vẫn dẫn tới đúng tờ', () => {
+  const [r] = readRef('Q1.TRIP_8=E02/25.'); assert.equal(r.loc, '=E02'); assert.equal(r.page, 25); assert.equal(r.col, null); assert.equal(r.name, 'Q1.TRIP_8');
+});

@@ -3,14 +3,14 @@
 import DATA from './reader-data.js';
 
 export const LINE = { h: 24, pad: 2, side: 4 }; // cỡ ảnh đầu vào: dòng chữ cao 20 điểm, chừa lề 2 điểm trên dưới, 4 điểm hai bên
-let net = null;
+const nets = new Map();
 
-function load() {
+function load(DATA) {
   const bin = atob(DATA.w), q = new Int8Array(bin.length); for (let i = 0; i < q.length; i++) q[i] = (bin.charCodeAt(i) << 24) >> 24;
   let at = 0;
   // mỗi lớp: trọng số nguyên 8 bit nhân hệ số riêng của từng kênh ra
   const L = DATA.layers.map(d => { const [kh, kw, ci, co] = d.k, n = kh * kw * ci * co, w = new Float32Array(n); for (let i = 0; i < n; i++) w[i] = q[at + i] * d.s[Math.floor(i / (kh * kw * ci))]; at += n; return { ...d, kh, kw, ci, co, w, b: Float32Array.from(d.b) }; });
-  net = { L, ch: DATA.ch };
+  const net = { L, ch: DATA.ch }; nets.set(DATA, net); return net;
 }
 
 /** Tích chập: x xếp theo [kênh][hàng][cột], w xếp theo [ra][vào][kh][kw]. */
@@ -33,9 +33,9 @@ function pool(x, C, H, W, ph, pw) {
   return [y, h, w];
 }
 
-/** Đọc một ảnh dòng chữ {data,w,h}, nền 255, mực 0. Trả về { s, c, at }: chữ, độ tin cậy 0..100, vị trí từng ký tự (điểm ảnh). */
-export function readLine(im) {
-  if (!net) load();
+/** Đọc một ảnh dòng chữ {data,w,h}, nền 255, mực 0. Trả về { s, c, at }: chữ, độ tin cậy 0..100, vị trí từng ký tự (điểm ảnh). data: bộ trọng số, mặc định là bộ đọc bản scan. */
+export function readLine(im, data = DATA) {
+  const net = nets.get(data) || load(data);
   let H = im.h, W = im.w + (im.w & 1), x = new Float32Array(H * W); // số cột phải chẵn
   for (let r = 0; r < H; r++) for (let t = 0; t < im.w; t++) x[r * W + t] = (255 - im.data[r * im.w + t]) / 255;
   for (const l of net.L) { [x, H, W] = conv(x, H, W, l); if (l.pool) [x, H, W] = pool(x, l.co, H, W, ...l.pool); }

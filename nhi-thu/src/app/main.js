@@ -2,15 +2,16 @@
 import { normalize } from '../core/prims.js';
 import { analyze } from '../core/analyze.js';
 import { nameEverything, gridOf, zoneBox } from '../core/naming.js';
-import { buildModel, search, hitTest, nearestNode, describe, isLoad, contactState, refAt, refBox } from '../core/model.js';
-import { trace, toText, condition, pinText, jumpText, doubt, missText, pageName } from '../core/trace.js';
+import { buildModel, search, addressOf, goalOf, hitTest, nearestNode, describe, isLoad, contactState, refAt, refBox } from '../core/model.js';
+import { trace, toText, condition, pinText, jumpText, doubt, missText, pageName, sheetName, sheetsOf, wanted } from '../core/trace.js';
 import { key, polName, wireName } from '../core/labels.js';
-import { learn } from '../core/refs.js';
+import { learn, pageLabel } from '../core/refs.js';
 import { latest } from '../core/sheets.js';
 import { distPointBox } from '../core/geom.js';
 import { turnRaw, turnPoint, uprightTurn } from '../core/flat.js';
 import { openFiles, openSample, FileError } from './loader.js';
-import { wantsScan, readScan, lanes, stopScan } from './scan.js';
+import { wantsScan, readScan, readNet, endNet, lanes, stopScan } from './scan.js';
+import { withStrokes } from '../core/strokes.js';
 import { Viewer } from './viewer.js';
 import { paintTrace, paintNets, paintSpot, paintRefs, paintZone, paintJumps, segPoints, INK } from './paint.js';
 import { listDocs, getDoc, getFiles, putDoc, putFiles, dropDoc, dropAll, remember, recall } from './store.js';
@@ -22,7 +23,7 @@ const blank = () => Object.fromEntries(KINDS.map(k => [k, []]));
 const S = { doc: null, rec: null, ans: [], M: null, edits: blank(), page: 0, q: '', hits: [], hit: null, res: null, k: 0, side: 'feed', step: null, stack: [], nets: false, tool: null, pick1: null, busy: false, ret: null, spot: null, pills: [] };
 const narrow = matchMedia('(max-width:819px)');
 const where = o => `trang ${o.p + 1}${o.at ? ', ô ' + o.at : ''}`;
-/** "trang 5 (tờ 3)" khi số tờ ở khung tên khác thứ tự trang trong file. */
+/** "trang 5 (tờ 3)", "trang 5 (=E02/25)" khi tên tờ ở khung tên khác thứ tự trang trong file. */
 const pg = p => (S.M ? pageName(S.M, p) : `trang ${p + 1}`);
 
 const V = new Viewer($('stage'), {
@@ -45,9 +46,10 @@ const V = new Viewer($('stage'), {
 // ---------------------------------------------------------------- mở bản vẽ
 
 /** Đọc và nhận dạng một trang, theo chiều người dùng đã xoay hoặc theo chiều đọc của chữ. */
-async function readPage(doc, i, say) {
+async function readPage(doc, i, say, last) {
   const page = doc.pages[i], fix = S.edits.turn?.[i]; let raw = await page.read();
   if (S.doc !== doc) return;
+  if (page.kind !== 'mau' && wantsScan(raw, page) !== 'anh') { raw = withStrokes(raw, await readNet(raw, i, { memo: S.rec?.book, last })); if (S.doc !== doc) return; } // chữ vẽ bằng nét
   if (wantsScan(raw, page)) raw = await readScan(page, raw, { saved: S.rec?.ocr?.[i], keep: v => { if (S.doc === doc && S.rec) (S.rec.ocr ||= {})[i] = v; }, say, turn: fix });
   else { page.turn = fix ?? uprightTurn(raw); raw = turnRaw(raw, page.turn); }
   if (S.doc !== doc) return;
@@ -59,7 +61,7 @@ async function begin(doc, rec, q) {
   S.doc?.close(); stopTool(); stopScan();
   Object.assign(S, { doc, rec, ans: new Array(doc.pages.length).fill(null), M: null, edits: { ...blank(), ...(rec?.edits || {}) }, page: 0, q: q || '', hits: [], hit: null, res: null, step: null, stack: [], nets: false, mark: null, ret: null, spot: null, busy: true });
   $('q').value = S.q; $('clear').hidden = !S.q; V.low.clear(); V.page = null; V.setPage(doc.pages[0]); V.fit(null, { ms: 0 });
-  render(); bar();
+  openSheet(false); render(); bar();
   const n = doc.pages.length, bad = [], left = new Set(doc.pages.keys()), part = new Array(n).fill(0); let t0 = performance.now(), kept = t0, done = 0;
   const say = s => { if (n > 2 || doc.pages[0].kind !== 'mau') progress(n > 1 ? `Đang nhận dạng bản vẽ, xong ${done} trên ${n} trang` : s ? 'Đang ' + s : 'Đang nhận dạng bản vẽ', part.reduce((a, b) => a + b, 0) / n); };
   const one = async i => {
@@ -74,9 +76,14 @@ async function begin(doc, rec, q) {
   const lane = async () => { while (left.size && S.doc === doc) { const i = left.has(S.page) ? S.page : left.values().next().value; left.delete(i); await one(i); } };
   say(); await Promise.all(Array.from({ length: Math.min(n, lanes()) }, lane));
   if (S.doc !== doc) return;
+  try { // các trang đọc đầu tiên, khi ứng dụng còn chưa quen kiểu chữ của bản vẽ, được soát lại
+    const end = await endNet(); if (S.doc !== doc) return; if (end.book && S.rec) S.rec.book = end.book;
+    for (const i of end.redo) { progress('Đang soát lại chữ trên bản vẽ', 1); await readPage(doc, i, () => {}, true); if (S.doc !== doc) return; }
+  } catch (e) { if (S.doc !== doc) return; console.error('Soát chữ', e); }
   bad.sort((a, b) => a - b); stopScan();
   S.busy = false; progress(null); rebuild();
   if (S.q && !S.hit) go(S.q, true); else render();
+  if ($('poor')) openSheet(true);
   if (bad.length) toast(`Không nhận dạng được trang ${bad.join(', ')}. Vẫn xem được bản vẽ ở trang đó.`, 6000); else if (!doc.sample && n > 1) toast(linkLine(), 5000);
   persist();
 }
@@ -84,6 +91,7 @@ async function begin(doc, rec, q) {
 function rebuild() {
   S.M = buildModel(S.ans, S.edits); bar();
   if (S.hit) { const f = relocate(S.hit); if (f) { S.hit = f; retrace(); } else { S.hit = S.res = S.step = null; } }
+  V.changed(); // khung tím quanh các địa chỉ bấm được hiện ngay khi vừa nhận ra
 }
 
 /** Đọc lại các trang có chiều xoay vừa đổi. */
@@ -155,7 +163,7 @@ function go(q, quiet) {
   if (!S.M) { if (!quiet) toast('Bản vẽ đang được nhận dạng, kết quả sẽ hiện ngay khi xong.'); return; }
   const r = search(S.M, S.q);
   S.nets = false; stopTool();
-  if (!r.length) { if (quiet && S.busy) return; Object.assign(S, { hits: [], hit: null, res: null, step: null, mark: null, miss: S.q }); render(); openSheet(true); return; }
+  if (!r.length) { if (quiet && S.busy) return; Object.assign(S, { hits: [], hit: null, res: null, step: null, mark: null, spot: null, miss: S.q }); render(); V.changed(); openSheet(true); return; }
   // các vị trí cùng tên: cuộn dây trước, tiếp điểm sau
   const same = r.filter(o => o.exact); S.hits = same.length > 1 ? same.slice(0, 40) : r.length > 1 && !same.length ? r.slice(0, 12) : [];
   pick(r[0], { fresh: true });
@@ -212,6 +220,7 @@ function boxOnPage(r, p) {
   for (const g of r.segs) if (g.p === p) for (const [x, y] of segPoints(S.M, g)) l.push([x, y, x, y]);
   for (const s of r.steps) if (s.p === p) for (const id of s.els || (s.el != null ? [s.el] : [])) l.push(S.M.els[id].box);
   if (r.source.p === p) l.push([r.source.x, r.source.y, r.source.x, r.source.y]);
+  if (!l.length) for (const s of r.steps) if (s.kind === 'jump') for (const n of [s.na, s.nb]) { const q = S.M.nodes[n]; if (q.p === p) l.push([q.x, q.y, q.x, q.y]); } // đường mạch chỉ vừa sang tới đầu dây ở trang này
   return l.length ? uni(l) : null;
 }
 /** Nhìn toàn bộ đường mạch trên trang có vị trí cần tìm. */
@@ -221,8 +230,8 @@ function overview() {
   if (x.kind === 'ref') return viewRef(x);
   showPage(x.p);
   const an = S.M.pages[x.p]; if (!an) { V.fit(null); return; }
-  if (r) { const b = boxOnPage(r, x.p); V.fit(grow(b, 5 * an.u), { max: 30 / an.u }); }
-  else if (x.box) V.fit(grow(x.box, 4 * an.u), { max: 24 / an.u }); else if (x.kind === 'page') V.fit(null);
+  const b = r && boxOnPage(r, x.p); if (b && Math.max(b[2] - b[0], b[3] - b[1]) > an.u) V.fit(grow(b, 5 * an.u), { max: 30 / an.u });
+  else if (x.box) { if (x.kind === 'page') S.spot = { p: x.p, box: x.box }; V.fit(grow(x.box, 4 * an.u), { max: 24 / an.u }); } else if (x.kind === 'page') V.fit(null);
   else V.fit([x.x - 26 * an.u, x.y - 16 * an.u, x.x + 26 * an.u, x.y + 16 * an.u]);
 }
 function show(s) {
@@ -236,8 +245,8 @@ function show(s) {
 
 function bar() {
   const n = S.doc?.pages.length || 0, g = S.doc?.pages[S.page];
-  const no = S.M?.sheet[S.page], b = $('ret'), z = S.ret; b.hidden = !z || z.p === S.page; if (z) b.replaceChildren('Về trang ' + (z.p + 1));
-  $('pn').replaceChildren(n ? `Trang ${S.page + 1}/${n}` : '', no != null && no !== S.page + 1 ? h('small', null, 'tờ ' + no) : ''); $('pn').title = g?.label || ''; $('pp').disabled = S.page <= 0; $('px').disabled = S.page >= n - 1; $('pager').hidden = n < 2;
+  const no = S.M ? sheetName(S.M, S.page) : '', b = $('ret'), z = S.ret; b.hidden = !z || z.p === S.page; if (z) b.replaceChildren('Về trang ' + (z.p + 1));
+  $('pn').replaceChildren(n ? `Trang ${S.page + 1}/${n}` : '', no && no !== `tờ ${S.page + 1}` ? h('small', null, no) : ''); $('pn').title = g?.label || ''; $('pp').disabled = S.page <= 0; $('px').disabled = S.page >= n - 1; $('pager').hidden = n < 2;
 }
 
 // ---------------------------------------------------------------- bảng kết quả
@@ -301,11 +310,13 @@ function render() {
   if (S.nets || S.tool) { $('walk').hidden = true; put(B, h('div', { cls: 'goal' }, h('h2', null, 'Mạch đã nhận ra')), h('p', { cls: 'hint' }, 'Mỗi màu là một mạch nối liền. Hai dây chạm nhau mà khác màu, hoặc khác mạch mà cùng màu, là chỗ cần sửa.' + (S.doc.pages.length > 1 ? ' Khung tím là chữ chỉ sang trang khác đã nối được, khung vàng là chưa nối được.' : '')), h('div', { cls: 'acts' }, !S.tool && h('button', { type: 'button', cls: 'main', onclick: startTool }, 'Sửa nhận dạng'), h('button', { type: 'button', cls: 'plain', onclick: () => { S.nets = false; stopTool(); render(); V.changed(); } }, 'Quay lại')), editList()); inset(); return; }
   if (S.miss) { miss(B); inset(); return; }
   if (!x) {
+    put(B, h('button', { type: 'button', cls: 'tip', onclick: () => openSheet(true) }, S.busy ? 'Đang nhận dạng bản vẽ' : 'Nhập vị trí ở ô phía trên, hoặc chạm thẳng vào dây' + (M?.refs.some(r => r.to) ? ', vào địa chỉ sang trang' : '') + ' trên bản vẽ.')); // điện thoại: bảng thu gọn chỉ còn dòng này để bản vẽ chiếm gần hết màn hình
     put(B, h('div', { cls: 'goal' }, h('h2', null, S.busy ? 'Đang nhận dạng bản vẽ' : 'Nhập vị trí cần xem')), h('p', { cls: 'hint' }, 'Gõ tên thiết bị, cực hàng kẹp hoặc số dây ở ô phía trên, hoặc chạm thẳng vào dây trên bản vẽ. Đường mạch từ nguồn đến đó sẽ sáng lên và được liệt kê từng đoạn.'));
     const some = M && !S.busy ? starters() : []; if (some.length) put(B, h('div', { cls: 'sect' }, h('h3', null, 'Có trong bản vẽ này'), chips(some)));
     if (M && !S.busy && !(M.sources || []).length) put(B, h('div', { cls: 'note warn' }, h('p', null, 'Chưa nhận ra cực nguồn nào trên bản vẽ (ví dụ +110VDC, L+, +KM). Khi dò, ứng dụng sẽ hỏi đầu dây nào là nguồn.')));
-    if (M && !S.busy && S.doc.pages.length > 1) put(B, h('div', { cls: 'note' + (M.refs.some(r => r.to) ? '' : ' warn') }, h('p', null, linkLine() + ' ', h('button', { type: 'button', cls: 'link', onclick: openLinks }, 'Xem các chỗ chuyển trang'))));
-    if (S.doc && !S.doc.sample && S.ans.length && !S.busy && !S.ans.some(a => a && a.elements.length > 1)) put(B, h('div', { cls: 'note warn' }, h('p', null, 'Hầu như không nhận ra ký hiệu nào. Đây có thể không phải bản vẽ mạch, hoặc bản scan quá mờ. Hãy thử PDF xuất trực tiếp từ phần mềm CAD, file DXF, hoặc scan lại ở 300 dpi.')));
+    if (M && !S.busy && S.doc.pages.length > 1) put(B, h('div', { cls: 'note' + (M.refs.some(r => r.to) ? '' : ' warn') }, h('p', null, linkLine() + (M.refs.some(r => r.to) ? ' Chạm vào chữ chỉ trang ở đầu dây để tới đúng đầu dây bên kia. ' : ' '), h('button', { type: 'button', cls: 'link', onclick: openLinks }, 'Xem các chỗ chuyển trang'))));
+    if (S.doc && !S.doc.sample && S.ans.length && !S.busy && !S.ans.some(a => a && a.elements.length > 1)) put(B, h('div', { cls: 'note warn', id: 'poor' }, h('p', null, 'Hầu như không nhận ra ký hiệu nào. Đây có thể không phải bản vẽ mạch, hoặc bản scan quá mờ. Hãy thử PDF xuất trực tiếp từ phần mềm CAD, file DXF, hoặc scan lại ở 300 dpi.')));
+    if (B.querySelector('.note.warn')) B.querySelector('.tip').append(h('b', null, ' Có lưu ý, chạm để xem.'));
     inset(); return;
   }
   if (x.kind === 'links') { linkList(B); inset(); return; }
@@ -329,7 +340,7 @@ function render() {
     put(B, h('ol', { cls: 'run' + (S.side === 'back' ? ' back' : '') }, rows(r)));
     const bad = clash(r); if (bad) put(B, bad);
     if (r.inferred.length) put(B, h('div', { cls: 'note warn' }, h('p', null, `Có ${r.inferred.length} chỗ màu vàng là suy luận, bản vẽ không thể hiện rõ. Hãy kiểm tra lại các chỗ đó.`)));
-    if (M.group[x.p] >= 0 && M.groups.length > 1) put(B, h('div', { cls: 'note' }, h('p', null, `File này có ${M.groups.length} cụm trang dùng trùng số dây, mỗi cụm là một tủ hoặc ngăn lộ. Đường trên chỉ nối số dây trong cụm trang ${span(M.groups[M.group[x.p]])}. `, h('button', { type: 'button', cls: 'link', onclick: groupsDialog }, 'Xem hoặc đổi cụm trang'))));
+    if (M.group[x.p] >= 0 && M.groups.length > 1 && !(byGroup() && !S.edits.groups)) put(B, h('div', { cls: 'note' }, h('p', null, `File này có ${M.groups.length} cụm trang dùng trùng số dây, mỗi cụm là một tủ hoặc ngăn lộ. Đường trên chỉ nối số dây trong cụm trang ${span(M.groups[M.group[x.p]])}. `, h('button', { type: 'button', cls: 'link', onclick: groupsDialog }, 'Xem hoặc đổi cụm trang'))));
     if (r.source.kind === 'ref') { const q = M.refs[r.source.ref]; put(B, h('div', { cls: 'note warn' }, h('p', null, `Chưa tới nguồn: dây đi tiếp theo chữ "${q.text}", ${missText(M, q)}. ${q.goal == null ? 'Mở thêm tờ đó (chọn nhiều file cùng lúc), hoặc sửa số tờ nếu ứng dụng đọc nhầm. ' : ''}`, h('button', { type: 'button', cls: 'link', onclick: () => pick(refHit(q)) }, 'Xử lý chỗ này')))); }
     put(B, h('div', { cls: 'acts' }, h('button', { type: 'button', cls: 'main', onclick: copySteps }, 'Sao chép các bước'), h('button', { type: 'button', cls: 'plain', onclick: () => image(false) }, 'Lưu ảnh'), canShare() && h('button', { type: 'button', cls: 'plain', onclick: () => image(true) }, 'Chia sẻ')));
   }
@@ -341,8 +352,8 @@ const side = s => { S.side = s; render(); overview(); };
 function back() { const o = S.stack.pop(); if (!o) return; Object.assign(S, { hits: o.hits, hit: o.hit, k: o.k, side: o.side, q: o.q, res: null, step: null, mark: null, miss: null }); retrace(); render(); overview(); }
 
 function miss(B) {
-  const near = similar(S.miss);
-  put(B, h('div', { cls: 'goal' }, h('h2', null, `Không thấy "${S.miss}"`)), h('p', { cls: 'hint' }, 'Kiểm tra lại cách ghi trên bản vẽ, hoặc chạm thẳng vào vị trí đó.'));
+  const near = similar(S.miss), a = addressOf(S.M, S.miss);
+  put(B, h('div', { cls: 'goal' }, h('h2', null, `Không thấy "${S.miss}"`)), h('p', { cls: 'hint' }, a && !a.goals.length ? lack({ ...a, p: S.page }) : 'Kiểm tra lại cách ghi trên bản vẽ, hoặc chạm thẳng vào vị trí đó.'));
   if (near.length) put(B, h('div', { cls: 'sect' }, h('h3', null, 'Tên gần giống'), chips(near)));
 }
 function similar(q) {
@@ -372,7 +383,7 @@ function readGroups(s) {
 /** Khai báo trang nào thuộc tủ nào, khi nhiều tủ dùng trùng số dây. */
 async function groupsDialog() {
   const t = h('textarea', { id: 'gr', rows: '5', spellcheck: 'false', autocomplete: 'off' }); t.value = S.M.groups.map(span).join('\n');
-  const v = await dialog('Cụm trang theo tủ', h('div', null, h('p', null, 'Nhiều tủ, nhiều ngăn lộ thường dùng trùng số dây. Mỗi dòng dưới đây ghi các trang của một tủ, ví dụ 1-3. Số dây giống nhau chỉ được nối trong cùng một dòng.'), h('label', null, `Trang của từng tủ, file có ${S.doc.pages.length} trang`, t), h('p', null, 'Trang không ghi ở dòng nào là trang dùng chung cho mọi tủ. Để trống nếu cả file là một tủ.')), [['Hủy', null], ['Tự nhận ra', () => 'auto'], ['Áp dụng', () => ({ s: t.value })]]);
+  const v = await dialog('Cụm trang theo tủ', h('div', null, h('p', null, 'Nhiều tủ, nhiều ngăn lộ thường dùng trùng số dây. Mỗi dòng dưới đây ghi các trang của một tủ, ví dụ 1-3. Số dây giống nhau chỉ được nối trong cùng một dòng.'), h('label', null, `Trang của từng tủ, file có ${S.doc.pages.length} trang`, t), h('p', null, (byGroup() && !S.edits.groups ? `Đang chia theo nhóm ghi ở khung tên: ${[...new Set(S.M.X.place.filter(Boolean))].slice(0, 6).join(', ')}. ` : '') + 'Trang không ghi ở dòng nào là trang dùng chung cho mọi tủ. Để trống nếu cả file là một tủ.')), [['Hủy', null], ['Tự nhận ra', () => 'auto'], ['Áp dụng', () => ({ s: t.value })]]);
   if (!v) return;
   const g = v === 'auto' ? undefined : readGroups(v.s); if (typeof g === 'string') { toast(`Dòng "${g.slice(0, 30)}" chưa đúng. Ghi số trang, ví dụ 1-3 hoặc 1, 2, 5.`, 5000); return; }
   S.edits = { ...S.edits, groups: g }; applied(); overview(); toast(S.M.groups.length > 1 ? `Đã chia ${S.M.groups.length} cụm trang.` : 'Số dây trùng nhau được nối trong toàn bộ file.');
@@ -391,9 +402,18 @@ function linkLine() {
   return S.M.links.some(l => l.type !== 'manual' && S.M.nodes[l.a].p !== S.M.nodes[l.b].p) ? 'Không thấy chữ nào chỉ sang tờ khác, các trang đang được nối theo số dây và cực trùng nhau.' : 'Chưa thấy chữ nào chỉ sang tờ khác nên các trang chưa được nối với nhau.';
 }
 
+/** Báo đúng tờ nào đang thiếu và file đang có những tờ nào của nhóm đó. */
+function lack(r) {
+  const M = S.M, w = wanted(M, r), g = /=[^/]+/.exec(w)?.[0], has = g && sheetsOf(M, g);
+  return `${cap(w)} không có trong file này. ` + (has ? `Nhóm ${g} đang có tờ ${has}. ` : g ? `File không có tờ nào của nhóm ${g}. ` : '') + 'Hãy mở thêm file có tờ đó, chọn nhiều file cùng lúc.';
+}
 /** Chạm vào chữ chỉ sang tờ khác. Nếu chữ nằm trên đường mạch đang xem thì đi tiếp theo đường đó. */
 function follow(k) {
-  if (k.mark) { const m = k.mark, q = m.goals[0], an = S.M.pages[q], z = an && zoneBox(an, m.row, m.col == null ? null : m.col + (S.M.colShift || 0)); leave(); showPage(q); inset(); S.spot = z && { p: q, box: z }; V.fit(z && grow(z, 3 * an.u)); toast(`Đã mở ${pg(q)}${z ? ', ô ' + (m.row || '') + (m.col ?? '') : ''}.`); return; }
+  if (k.mark) {
+    const m = k.mark; if (!m.goals.length) { toast(lack({ ...m, p: S.page }), 7000); return; }
+    const g = goalOf(S.M, m, S.page), u = S.M.pages[g.p]?.u || 5, o = S.M.colShift || 0; leave(); showPage(g.p); inset(); S.spot = g.box && { p: g.p, box: g.box }; V.fit(g.box && grow(g.box, (g.ref || g.text ? 12 : 3) * u));
+    toast(`Đã mở ${pg(g.p)}${g.ref || g.text ? ', chỗ ghi ' + (g.text || g.ref.text) : g.box ? ', ô ' + (m.row || '') + (m.col == null ? '' : m.col + o) : ''}.`); return;
+  }
   const r = k.ref, s = path()?.steps.find(s => s.kind === 'jump' && s.ref !== undefined && (s.ref === r.id || s.ref === r.to?.ref)); if (s && s.p !== s.from) return cross(s);
   leave(); pick({ ...refHit(r), far: !!r.to || r.goal != null }); if (narrow.matches) openSheet(false);
 }
@@ -422,7 +442,7 @@ function refCard(B, x) {
   put(B, h('div', { cls: 'sect ends' }, end(false, r.p, r.n, 'ghi ' + r.text), q ? end(true, q.p, q.n, says) : r.goal != null && end(true, r.goal, undefined, 'trang được chỉ tới, chưa rõ đầu dây nào')));
   if (sib.length) put(B, h('div', { cls: 'sect' }, h('h3', null, 'Chữ này còn chỉ tới'), h('div', { cls: 'chips' }, sib.map(z => h('button', { type: 'button', onclick: () => pick({ ...refHit(z), far: true }) }, cap(pg(z.to?.p ?? z.goal ?? 0)))))));
   const j = h('button', { type: 'button', cls: q ? 'plain' : 'main', onclick: () => joinFrom(r) }, 'Nối tay'), t = h('button', { type: 'button', cls: 'plain', onclick: () => askRef(r.p, r.t.find(i => /\d/.test(M.pages[r.p].texts[i].s)) ?? r.t[0]) }, 'Chỉ sang tờ khác'), go = h('button', { type: 'button', cls: q ? 'main' : 'plain', onclick: () => { const n = x.far && q ? q.n : r.n; pick(fill({ kind: 'net', net: M.nodes[n].net, n, ...place(n) })); if (narrow.matches) openSheet(false); } }, 'Dò mạch đến đây');
-  if (!q) put(B, h('div', { cls: 'note warn' }, h('p', null, cap(missText(M, r)) + '. ' + (r.miss === 'cut' ? 'Bấm "Nối tay" để nối sang đầu dây đúng.' : r.goal == null ? 'Mở thêm tờ đó (chọn nhiều file cùng lúc). Nếu tờ đó đã có trong file, ứng dụng đang đọc nhầm số tờ: hãy khai báo lại số tờ.' : 'Bấm "Nối tay" rồi chạm vào đầu dây nối tiếp ở trang đó. Nếu trang được chỉ tới không đúng, sửa lại số tờ.'))));
+  if (!q) put(B, h('div', { cls: 'note warn' }, h('p', null, r.miss !== 'cut' && r.goal == null ? lack(r) + ' Nếu tờ đó đã có trong file thì ứng dụng đang đọc nhầm số tờ, hãy bấm "Số tờ của trang" để khai báo lại.' : cap(missText(M, r)) + '. ' + (r.miss === 'cut' ? 'Bấm "Nối tay" để nối sang đầu dây đúng.' : 'Bấm "Nối tay" rồi chạm vào đầu dây nối tiếp ở trang đó. Nếu trang được chỉ tới không đúng, sửa lại số tờ.'))));
   else if (!r.sure && !r.hand) put(B, h('div', { cls: 'note warn' }, h('p', null, h('b', null, 'Chưa chắc chắn. '), cap(doubt({ how: 'xref', why: r.why, sure: false })) + '.')));
   else put(B, h('p', { cls: 'hint' }, r.hand ? 'Chỗ này được nối bằng tay.' : back ? 'Hai tờ chỉ qua lại nhau, chỗ nối chắc chắn.' : `Tờ kia không ghi ngược lại, nối theo ${r.why === 'terminal' ? 'cực' : 'số dây'} ${r.by}.`));
   put(B, h('div', { cls: 'acts' }, q ? [go, h('button', { type: 'button', cls: 'plain', onclick: () => unlink(r.n, q.n) }, 'Nối sai, bỏ chỗ này')] : [r.goal != null || r.miss === 'cut' ? j : null, t, h('button', { type: 'button', cls: 'plain', onclick: sheetDialog }, 'Số tờ của trang'), go]));
@@ -450,27 +470,35 @@ function linkList(B) {
     more > 0 && h('div', { cls: 'note' }, h('p', null, `Ngoài các chữ chỉ sang tờ khác, có ${more} chỗ được nối vì trùng số dây, trùng cực hoặc trùng tên. Khi dò, các chỗ này hiện màu vàng nếu cần kiểm tra. Nhiều tủ dùng trùng số dây thì khai báo ở "Cụm trang theo tủ".`)));
 }
 
+/** Đọc số tờ người dùng gõ: "25", "=E02/25" hoặc "E02/25". Trả về { page, loc } hoặc null. */
+function typedSheet(v) { const t = v.trim(), z = pageLabel(t) || pageLabel('=' + t); return z || (/^\d{1,4}$/.test(t) && +t > 0 ? { page: +t, loc: '' } : null); }
+const byGroup = () => !!S.M?.X.byGroup, WRONG = 'Ghi số tờ, ví dụ 5. Bản vẽ chia nhóm thì ghi cả nhóm, ví dụ =E02/25.';
 /** Người dùng chỉ một chữ và cho biết nó trỏ tới tờ nào. Mọi chữ ghi cùng kiểu được hiểu theo. */
 async function askRef(p, i) {
-  const t = S.M.pages[p].texts[i], old = S.M.refs.find(r => r.p === p && r.t.includes(i)), n = h('input', { type: 'text', inputmode: 'numeric', id: 'rn', value: String(old?.page ?? t.opt?.[0]?.page ?? (/\d+/.exec(t.s) || [''])[0]).slice(0, 4), maxlength: '4', autocomplete: 'off' }), all = h('input', { type: 'checkbox', id: 'ra', checked: true });
-  const v = dialog(`Chữ "${t.s}" chỉ sang tờ số mấy?`, h('div', null, h('label', null, 'Số tờ ghi ở khung tên', n), h('label', { cls: 'check' }, all, 'Hiểu mọi chữ ghi cùng kiểu như vậy'), h('p', { cls: 'hint' }, sheetLine(p))), [['Hủy', null], ['Không chỉ sang tờ nào', () => 'no'], ['Lưu', () => ({ to: +n.value.trim(), all: all.checked })]]); n.select();
+  const t = S.M.pages[p].texts[i], old = S.M.refs.find(r => r.p === p && r.t.includes(i)), o = old || t.opt?.[0], g = /=[^+&]+/.exec(o?.loc || '')?.[0], n = h('input', { type: 'text', id: 'rn', value: o?.page ? (g ? g + '/' : '') + o.page : (/\d+/.exec(t.s) || [''])[0].slice(0, 4), maxlength: '24', autocomplete: 'off', spellcheck: 'false' }), all = h('input', { type: 'checkbox', id: 'ra', checked: true });
+  const v = dialog(`Chữ "${t.s}" chỉ sang tờ nào?`, h('div', null, h('label', null, byGroup() ? 'Tên tờ ghi ở khung tên, ví dụ =E02/25' : 'Số tờ ghi ở khung tên', n), h('label', { cls: 'check' }, all, 'Hiểu mọi chữ ghi cùng kiểu như vậy'), h('p', { cls: 'hint' }, sheetLine(p))), [['Hủy', null], ['Không chỉ sang tờ nào', () => 'no'], ['Lưu', () => ({ to: n.value, all: all.checked })]]); n.select();
   const a = await v; if (!a) return; const was = S.M.refs.filter(r => r.to).length, me = { p, x: t.cx, y: t.cy };
   if (a === 'no') { edit('refs', { not: t.s, ...me }); toast(`"${t.s}" không còn được coi là chữ chỉ sang tờ khác.`); return; }
-  if (!(a.to > 0)) { toast('Số tờ phải là một con số, ví dụ 5.'); return; }
-  edit('refs', { s: t.s, to: a.to, ...me, rx: a.all ? learn(t.s, a.to)?.rx : undefined });
+  const to = typedSheet(a.to); if (!to) { toast(WRONG, 5000); return; }
+  edit('refs', { s: t.s, to: to.page, ...(to.loc && { loc: to.loc }), ...me, ...(a.all && rule(t.s, to.page, to.loc)) });
   const R = S.M.refs, now = R.filter(r => r.to).length, r = R.find(r => r.p === p && r.t.includes(i));
-  toast(!r ? 'Chữ này không nằm cạnh đầu dây nào. Dùng "Nối dây" để nối tay hai đầu.' : r.goal == null ? `Không có tờ ${a.to} trong file này. Mở thêm tờ đó, hoặc khai báo lại số tờ của trang.` : now > was ? `Đã nối thêm ${now - was} chỗ chuyển trang.` : r.to ? 'Đã nối.' : `Đã hiểu, nhưng ${missText(S.M, r)}. Dùng "Nối dây" để nối tay.`, 6000);
+  toast(!r ? 'Chữ này không nằm cạnh đầu dây nào. Dùng "Nối dây" để nối tay hai đầu.' : r.goal == null ? lack(r) : now > was ? `Đã nối thêm ${now - was} chỗ chuyển trang.` : r.to ? 'Đã nối.' : `Đã hiểu, nhưng ${missText(S.M, r)}. Dùng "Nối dây" để nối tay.`, 6000);
 }
-const HOW = { user: 'theo khai báo của bạn', title: 'đọc ở khung tên', file: 'đọc ở tên file', order: 'tính theo thứ tự trang vì không thấy số tờ ở khung tên' };
-const sheetLine = p => (S.M.sheet[p] != null ? `Trang ${p + 1} của file đang được hiểu là tờ ${S.M.sheet[p]}, ${HOW[S.M.X.how]}.` : `Chưa đọc được số tờ của trang ${p + 1}.`);
+const rule = (s, to, loc) => { const z = learn(s, to, loc); return z ? { rx: z.rx, ...(z.rg && { rg: true }) } : {}; };
+const HOW = { user: 'theo khai báo của bạn', title: 'đọc ở khung tên', names: 'suy ra từ các tên tín hiệu ghi trùng nhau ở hai tờ', file: 'đọc ở tên file', order: 'tính theo thứ tự trang vì không thấy số tờ ở khung tên' };
+const sheetLine = p => (S.M.sheet[p] != null ? `Trang ${p + 1} của file đang được hiểu là tờ ${sheetName(S.M, p).replace('tờ ', '')}, ${HOW[S.M.X.how]}.` : `Chưa đọc được số tờ của trang ${p + 1}.`);
 /** Khai báo trang đang xem là tờ số mấy, khi khung tên đọc nhầm hoặc file có thêm trang bìa. */
 async function sheetDialog() {
-  const p = S.page, M = S.M, n = S.doc.pages.length, i = h('input', { type: 'text', inputmode: 'numeric', id: 'sh', value: M.sheet[p] ?? '', maxlength: '4', autocomplete: 'off' }), all = h('input', { type: 'checkbox', id: 'sa', checked: true }), L = []; // các trang có số tờ nối tiếp được gộp thành một dòng
-  M.sheet.forEach((v, q) => { const z = L[L.length - 1]; if (z && (v == null ? z.v == null : z.v != null && v === z.v + q - z.a)) z.b = q; else L.push({ a: q, b: q, v }); });
-  const v = dialog(`Trang ${p + 1} là tờ số mấy?`, h('div', null, h('p', null, sheetLine(p)), h('label', null, 'Số tờ ghi ở khung tên', i), p < n - 1 && h('label', { cls: 'check' }, all, 'Các trang sau đánh số nối tiếp'), h('p', { cls: 'hint' }, 'Để trống nếu trang này không có số tờ, ví dụ trang bìa.'),
-    h('h3', null, 'Đang hiểu cả file'), h('ul', null, L.slice(0, 8).map(z => h('li', null, (z.a === z.b ? `Trang ${z.a + 1}` : `Trang ${z.a + 1} đến ${z.b + 1}`) + (z.v == null ? ': không có số tờ' : `: tờ ${z.v}${z.a === z.b ? '' : ` đến ${z.v + z.b - z.a}`}`))), L.length > 8 && h('li', null, `và ${L.length - 8} đoạn khác`))), [['Hủy', null], ...(S.edits.sheets ? [['Tự nhận ra', () => 'auto']] : []), ['Áp dụng', () => ({ s: i.value.trim(), all: all.checked })]]); i.select();
+  const p = S.page, M = S.M, n = S.doc.pages.length, G = q => (M.X.byGroup && M.X.place[q]) || '', name = (q, v) => (G(q) ? G(q) + '/' : '') + v;
+  const i = h('input', { type: 'text', id: 'sh', value: M.sheet[p] == null ? '' : name(p, M.sheet[p]), maxlength: '24', autocomplete: 'off', spellcheck: 'false' }), all = h('input', { type: 'checkbox', id: 'sa', checked: true }), L = []; // các trang có số tờ nối tiếp được gộp thành một dòng
+  M.sheet.forEach((v, q) => { const z = L[L.length - 1]; if (z && G(q) === G(z.a) && (v == null ? z.v == null : z.v != null && v === z.v + q - z.a)) z.b = q; else L.push({ a: q, b: q, v }); });
+  const v = dialog(`Trang ${p + 1} là tờ số mấy?`, h('div', null, h('p', null, sheetLine(p)), h('label', null, 'Số tờ ghi ở khung tên', i), p < n - 1 && h('label', { cls: 'check' }, all, 'Các trang sau đánh số nối tiếp'), h('p', { cls: 'hint' }, 'Bản vẽ chia nhóm thì ghi cả nhóm, ví dụ =E02/25. Để trống nếu trang này không có số tờ, ví dụ trang bìa.'),
+    h('h3', null, 'Đang hiểu cả file'), h('ul', null, L.slice(0, 8).map(z => h('li', null, (z.a === z.b ? `Trang ${z.a + 1}` : `Trang ${z.a + 1} đến ${z.b + 1}`) + (z.v == null ? ': không có số tờ' : `: tờ ${name(z.a, z.v)}${z.a === z.b ? '' : ` đến ${z.v + z.b - z.a}`}`))), L.length > 8 && h('li', null, `và ${L.length - 8} đoạn khác`))), [['Hủy', null], ...(S.edits.sheets ? [['Tự nhận ra', () => 'auto']] : []), ['Áp dụng', () => ({ s: i.value.trim(), all: all.checked })]]); i.select();
   const a = await v; if (!a) return; let N;
-  if (a !== 'auto') { if (a.s && !(+a.s > 0)) { toast('Số tờ phải là một con số, ví dụ 5.'); return; } N = { ...S.edits.sheets }; if (!a.s) N[p] = null; else for (let q = p; q < (a.all ? n : p + 1); q++) N[q] = +a.s + q - p; }
+  if (a !== 'auto') {
+    const z = a.s && typedSheet(a.s); if (a.s && !z) { toast(WRONG, 5000); return; }
+    N = { ...S.edits.sheets }; if (!z) N[p] = null; else for (let q = p; q < (a.all ? n : p + 1) && G(q) === G(p); q++) N[q] = z.loc ? `${z.loc}/${z.page + q - p}` : z.page + q - p; // sang nhóm khác thì số tờ đánh lại từ đầu
+  }
   S.edits = { ...S.edits, sheets: N }; applied(); toast(linkLine(), 5000);
 }
 
@@ -529,7 +557,7 @@ function edit(kind, v) { S.edits[kind].push({ ...v, t: Date.now() }); applied();
 function applied() { rebuild(); if (S.tool) drawTools(); render(); V.changed(); persist(); }
 function undo() { let best = null; for (const k of KINDS) for (const v of S.edits[k]) if (!best || (v.t || 0) >= (best.v.t || 0)) best = { k, v }; if (!best) return; S.edits[best.k] = S.edits[best.k].filter(v => v !== best.v); applied(); toast('Đã bỏ chỉnh sửa gần nhất.'); }
 function editList() {
-  const L = [...S.edits.joins.map(v => ['joins', v, 'Nối dây', v.p]), ...S.edits.cuts.map(v => ['cuts', v, 'Cắt dây', v.p]), ...S.edits.tags.map(v => ['tags', v, `Đặt tên ${v.s}`, v.p]), ...S.edits.sources.map(v => ['sources', v, `Đặt nguồn ${v.s || polName(v.pol)}`, v.p]), ...latest(S.edits.refs).map(v => ['refs', v, v.not ? `"${v.not}" không chỉ sang tờ khác` : `"${v.s}" chỉ sang tờ ${v.to}`, v.p]), ...S.edits.unlinks.map(v => ['unlinks', v, `Bỏ chỗ nối sang trang ${v.p2 + 1}`, v.p])];
+  const L = [...S.edits.joins.map(v => ['joins', v, 'Nối dây', v.p]), ...S.edits.cuts.map(v => ['cuts', v, 'Cắt dây', v.p]), ...S.edits.tags.map(v => ['tags', v, `Đặt tên ${v.s}`, v.p]), ...S.edits.sources.map(v => ['sources', v, `Đặt nguồn ${v.s || polName(v.pol)}`, v.p]), ...latest(S.edits.refs).map(v => ['refs', v, v.not ? `"${v.not}" không chỉ sang tờ khác` : `"${v.s}" chỉ sang tờ ${v.loc ? v.loc + '/' : ''}${v.to}`, v.p]), ...S.edits.unlinks.map(v => ['unlinks', v, `Bỏ chỗ nối sang trang ${v.p2 + 1}`, v.p])];
   if (!L.length) return null;
   return h('div', { cls: 'sect' }, h('h3', null, `${L.length} chỗ đã sửa tay`), h('div', { cls: 'chips' }, L.map(([k, v, s, p]) => h('button', { type: 'button', onclick: async () => { showPage(p); const u = S.M.pages[p]?.u || 5, x = v.x ?? v.x1, y = v.y ?? v.y1; V.fit([x - 20 * u, y - 12 * u, x + 20 * u, y + 12 * u]); if (await dialog(s, h('p', null, `Trang ${p + 1}. Bỏ chỉnh sửa này?`), [['Giữ lại', null], ['Bỏ', true]])) { S.edits[k] = S.edits[k].filter(z => z !== v); applied(); } } }, s, h('small', null, `trang ${p + 1}`)))));
 }
@@ -618,10 +646,11 @@ async function menu() {
 function closeMenu() { $('menu').hidden = true; $('more').setAttribute('aria-expanded', 'false'); }
 
 const help = () => dialog('Cách dùng', h('div', null,
-  h('ol', null, h('li', null, 'Mở bản vẽ PDF, DXF hoặc ảnh. Mỗi tờ một file thì chọn tất cả các file một lúc để mạch được nối qua các tờ.'), h('li', null, 'Nhập vị trí: tên thiết bị (YT1), chân (K1:A1), cực (X1:7 hoặc X1 7), số dây (133). Thêm "trang 2" để chỉ tìm trong trang đó. Hoặc chạm vào dây trên bản vẽ.'), h('li', null, 'Bấm mũi tên để đi từng đoạn từ nguồn. Màu đỏ là đường cấp, màu xanh là đường về, màu vàng là chỗ suy luận.')),
+  h('ol', null, h('li', null, 'Mở bản vẽ PDF, DXF hoặc ảnh. Mỗi tờ một file thì chọn tất cả các file một lúc để mạch được nối qua các tờ.'), h('li', null, 'Nhập vị trí: tên thiết bị (YT1), chân (K1:A1), cực (X1:7 hoặc X1 7), số dây (133), tên tín hiệu (Q1.K50_2) hoặc cả địa chỉ ghi trên bản vẽ (=E02/25.6). Thêm "trang 2" để chỉ tìm trong trang đó. Hoặc chạm vào dây trên bản vẽ.'), h('li', null, 'Bấm mũi tên để đi từng đoạn từ nguồn. Màu đỏ là đường cấp, màu xanh là đường về, màu vàng là chỗ suy luận.')),
   h('h3', null, 'Loại file nên dùng'), h('p', null, 'Tốt nhất là PDF xuất trực tiếp từ phần mềm CAD hoặc DXF. Bản scan đọc kém chính xác hơn, cần kiểm tra lại. File DWG phải lưu sang DXF hoặc in ra PDF trước.'),
   h('h3', null, 'Khi dò chưa đúng'), h('p', null, 'Mở "Xem các mạch đã nhận ra" để thấy chỗ đứt hoặc nối nhầm, rồi dùng "Sửa nhận dạng" để nối, cắt, đặt tên hoặc chỉ định nguồn. Phần sửa được nhớ theo từng bản vẽ.'),
-  h('h3', null, 'Mạch sang trang khác'), h('p', null, 'Chữ chỉ sang tờ khác có khung tím trên bản vẽ. Chạm vào để mở đúng đầu dây ở tờ kia, bấm "Về trang" để quay lại. Khung vàng là chỗ chưa nối được hoặc cần kiểm tra.'),
+  h('h3', null, 'Mạch sang trang khác'), h('p', null, 'Chữ chỉ sang tờ khác có khung tím trên bản vẽ. Chạm vào để mở đúng đầu dây ở tờ kia, bấm "Về trang" để quay lại. Khung vàng là chỗ chưa nối được hoặc cần kiểm tra. Tờ được chỉ tới không có trong file thì ứng dụng báo rõ tờ nào.'),
+  h('p', null, 'Cách đọc địa chỉ có chia nhóm, ví dụ Q1.K50_2=E02/25.6: Q1.K50_2 là tên tín hiệu, =E02 là nhóm bản vẽ (tủ hoặc ngăn lộ), 25 là số tờ trong nhóm đó, 6 là cột trên tờ. Đầu dây bên kia ghi cùng tên tín hiệu và chỉ ngược về tờ này.'),
   h('p', null, 'Ứng dụng nối theo thứ tự: hai tờ chỉ qua lại nhau (/5.3, 5/C3, SH.5), cùng một chữ trong khung mũi tên hoặc vòng tròn (A với A), cùng cực (X1:7), cùng số dây, cùng tên ở hai đầu dây hở. Bản vẽ có kiểu ghi riêng thì mở "Chỗ chuyển trang", bấm "Chỉ thêm một chỗ" rồi chạm vào một chữ, các chữ cùng kiểu được hiểu theo.'),
   h('p', null, 'File có nhiều tủ dùng trùng số dây: mở "Cụm trang theo tủ" để khai báo trang nào thuộc tủ nào, tránh nối nhầm sang tủ khác.'),
   h('h3', null, 'Ảnh chụp bằng điện thoại'), h('p', null, 'Chụp thẳng góc, lấy đủ khung bản vẽ, đủ sáng, không bóng tay. Ứng dụng tự nắn ảnh méo và tự xoay theo chiều chữ. Nếu xoay chưa đúng, dùng "Xoay trang này" trong trình đơn. Bản vẽ A3 cần ảnh rộng từ 3000 điểm ảnh, gửi qua Zalo thì gửi dạng file để ảnh không bị nén.'),
@@ -630,7 +659,7 @@ const help = () => dialog('Cách dùng', h('div', null,
 
 function pagesDialog() {
   const r = path(), has = new Set(r ? r.steps.map(s => s.p) : []);
-  dialog('Chọn trang', h('div', null, has.size > 0 && h('p', { cls: 'hint' }, 'Trang gạch đỏ là trang có đường mạch đi qua.'), h('div', { cls: 'pages' }, S.doc.pages.map((g, i) => h('button', { type: 'button', cls: has.has(i) ? 'has' : null, title: g.label, 'aria-current': i === S.page ? 'true' : null, onclick: () => { $('dlg').close(); showPage(i); inset(); V.fit(null, { ms: 0 }); } }, i + 1, S.M?.sheet[i] != null && S.M.sheet[i] !== i + 1 && h('small', null, 'tờ ' + S.M.sheet[i]))))), []);
+  dialog('Chọn trang', h('div', null, has.size > 0 && h('p', { cls: 'hint' }, 'Trang gạch đỏ là trang có đường mạch đi qua.'), h('div', { cls: 'pages' + (byGroup() ? ' wide' : '') }, S.doc.pages.map((g, i) => h('button', { type: 'button', cls: has.has(i) ? 'has' : null, title: g.label, 'aria-current': i === S.page ? 'true' : null, onclick: () => { $('dlg').close(); showPage(i); inset(); V.fit(null, { ms: 0 }); } }, i + 1, (z => z && z !== `tờ ${i + 1}` && h('small', null, z))(S.M && sheetName(S.M, i)))))), []);
 }
 
 // ---------------------------------------------------------------- sự kiện
@@ -643,11 +672,11 @@ $('fixfile').onchange = async e => {
   try {
     const o = JSON.parse(await f.text()), num = v => Number.isFinite(v), E = o.edits; if (o.loai !== 'nhi-thu-sua') throw 0;
     if (o.id !== S.doc.id && !(await dialog('File sửa của bản vẽ khác', h('p', null, `Phần sửa này lập cho "${String(o.ten).slice(0, 80)}", không phải bản vẽ đang mở. Vẫn áp dụng?`), [['Hủy', null], ['Áp dụng', true]]))) return;
-    const page = v => Number.isInteger(v.p) && v.p >= 0 && v.p < S.doc.pages.length, txt = s => String(s ?? '').slice(0, 40);
+    const page = v => Number.isInteger(v.p) && v.p >= 0 && v.p < S.doc.pages.length, txt = s => String(s ?? '').slice(0, 40), group = s => (typeof s === 'string' && pageLabel(s + '/1')?.loc === s ? s : '');
     S.edits = { joins: (E.joins || []).filter(v => page(v) && [v.x1, v.y1, v.x2, v.y2].every(num)), cuts: (E.cuts || []).filter(v => page(v) && num(v.x) && num(v.y)), tags: (E.tags || []).filter(v => page(v) && num(v.x) && num(v.y)).map(v => ({ ...v, s: txt(v.s) })), sources: (E.sources || []).filter(v => page(v) && num(v.x) && num(v.y) && ['+', '-', 'L', 'N'].includes(v.pol)).map(v => ({ ...v, s: txt(v.s) })),
-      refs: (E.refs || []).filter(v => page(v) && num(v.x) && num(v.y) && (v.not || v.to > 0 && v.to < 1e4)).map(v => ({ p: v.p, x: v.x, y: v.y, t: +v.t || 0, ...(v.not ? { not: txt(v.not) } : { s: txt(v.s), to: Math.round(v.to), rx: v.rx ? learn(txt(v.s), Math.round(v.to))?.rx : undefined }) })), // khuôn chữ được lập lại, không lấy từ file
+      refs: (E.refs || []).filter(v => page(v) && num(v.x) && num(v.y) && (v.not || v.to > 0 && v.to < 1e4)).map(v => ({ p: v.p, x: v.x, y: v.y, t: +v.t || 0, ...(v.not ? { not: txt(v.not) } : { s: txt(v.s), to: Math.round(v.to), ...(group(v.loc) && { loc: v.loc }), ...(v.rx && rule(txt(v.s), Math.round(v.to), group(v.loc))) }) })), // khuôn chữ được lập lại, không lấy từ file
       unlinks: (E.unlinks || []).filter(v => page(v) && page({ p: v.p2 }) && [v.x, v.y, v.x2, v.y2].every(num)) };
-    { const N = {}; for (const [p, v] of Object.entries(E.sheets || {})) if (page({ p: +p }) && (v === null || Number.isInteger(v) && v > 0 && v < 1e4)) N[p] = v; if (Object.keys(N).length) S.edits.sheets = N; }
+    { const N = {}; for (const [p, v] of Object.entries(E.sheets || {})) if (page({ p: +p }) && (v === null || Number.isInteger(v) && v > 0 && v < 1e4 || typeof v === 'string' && v.length < 25 && pageLabel(v))) N[p] = v; if (Object.keys(N).length) S.edits.sheets = N; }
     if (Array.isArray(E.groups)) S.edits.groups = E.groups.filter(Array.isArray).map(l => l.filter(p => page({ p }))).filter(l => l.length);
     const T = {}; for (const [p, k] of Object.entries(E.turn || {})) if (page({ p: +p }) && [0, 1, 2, 3].includes(k)) T[p] = k; if (Object.keys(T).length) S.edits.turn = T;
     const again = Object.keys(T).map(Number).filter(p => S.doc.pages[p].turn !== T[p]); if (again.length) await reread(again); else applied();

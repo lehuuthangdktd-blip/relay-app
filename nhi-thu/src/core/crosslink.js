@@ -10,6 +10,7 @@ import { key, wireKey, sourceOf, sameWire, wireName, norm } from './labels.js';
 import { zoneFit } from './sheets.js';
 import { gridOf } from './naming.js';
 import { nearly } from './respell.js';
+import { signalKey } from './groups.js';
 
 const pairKey = (a, b) => (a < b ? a + '-' + b : b + '-' + a);
 
@@ -59,7 +60,7 @@ const numbersOf = labels => labels.filter(s => sameWire(s) && !sourceOf(s)).map(
 const alike = (a, b) => { const B = new Set(b.map(wireKey)); return a.some(s => B.has(wireKey(s))); };
 
 /** Hai tham chiếu chỉ qua lại nhau. */
-function pairRefs({ M, opposed, shorted, byLabel, pageOf }) {
+function pairRefs({ M, opposed, shorted, byLabel, pageOf, together }) {
   const seen = [], scan = p => (seen[p] ??= M.pages[p].texts.some(t => t.c != null));
   const R = M.refs, by = new Map(); R.forEach((r, i) => { if (!by.has(r.p)) by.set(r.p, []); by.get(r.p).push(i); });
   const cand = [], count = new Int32Array(R.length);
@@ -71,28 +72,36 @@ function pairRefs({ M, opposed, shorted, byLabel, pageOf }) {
   // tọa độ ô đọc đúng ở đa số tham chiếu thì chỗ lệch ô là bằng chứng ngược
   const full = r => (r.row ? 1 : 0) + (r.col != null ? 1 : 0); let zoned = 0, exact = 0;
   R.forEach(r => { if (!full(r)) return; const l = r.goals.flatMap(g => (by.get(g) || []).map(j => R[j])).filter(q => q.goals.includes(r.p)); if (!l.length) return; zoned++; if (l.some(q => zoneFit(r, q.grid) >= full(r))) exact++; });
+  // cột đúng tuyệt đối đáng tin hơn cột lệch một ô. Có bộ đếm cột từ 0 trong khi lề bản vẽ đếm từ 1, nên lấy độ lệch gặp nhiều nhất làm chuẩn
+  const colAt = g => +(/\d+$/.exec(g) || [NaN])[0], dev = new Map(); R.forEach(r => { if (r.col != null) for (const g of r.goals) for (const j of by.get(g) || []) { const d = colAt(R[j].grid) - r.col; if (R[j].goals.includes(r.p) && Math.abs(d) <= 1) dev.set(d, (dev.get(d) || 0) + 1); } });
+  const usual = [...dev].sort((a, b) => b[1] - a[1] || Math.abs(a[0]) - Math.abs(b[0]))[0]?.[0] ?? 0, onCol = (r, q) => r.col != null && colAt(q.grid) - r.col === usual, onSpot = (r, q) => onCol(r, q) && (!r.row || q.grid[0] === r.row);
+  // hầu hết địa chỉ trong bộ bản vẽ đều có một đầu dây nằm đúng cột được ghi: cột đáng tin, đúng cột thắng trùng số dây ở ngăn khác
+  let wide = 0, crisp = 0; R.forEach(r => { if (r.col == null) return; const l = r.goals.flatMap(g => (by.get(g) || []).map(j => R[j])).filter(q => q.goals.includes(r.p)); if (l.length) { wide++; if (l.some(q => onCol(r, q))) crisp++; } }); crisp = wide > 3 && crisp >= 0.8 * wide;
+  const dead = (r, q) => (onCol(r, q) ? (crisp ? 0.6 : 0.35) : 0) + (r.row && q.grid[0] === r.row ? 0.15 : 0);
+  const signal = new Set(R.filter(r => signalKey(r.name)).map(r => wireKey(r.name)));
   const strict = zoned > 1 && exact >= 0.7 * zoned, fitOf = (r, q) => { const f = zoneFit(r, q.grid); return strict && f < full(r) - 1 ? f - 3 : f; };
   R.forEach((r, i) => {
     for (const g of r.goals) for (const j of by.get(g) || []) {
       const q = R[j]; if (j <= i || !q.goals.includes(r.p) || r.net === q.net || opposed(r.net, q.net)) continue;
       const same = alike(r.labels, q.labels), named = r.name && q.name && key(r.name) === key(q.name) || r.sign && q.sign && key(r.sign) === key(q.sign), a = numbersOf(r.labels), b = numbersOf(q.labels);
-      const blur = !same && !named && (scan(r.p) || scan(q.p)) && (a.some(x => b.some(y => nearly(x, y))) || !!r.name && !!q.name && nearly(key(r.name), key(q.name))), clash = !same && !named && !blur && a.length > 0 && b.length > 0; // 133 và 139 trên bản scan: nhiều khả năng là một số bị đọc sai
-      if (clash && (elsewhere(r, q.p, q.net) || elsewhere(q, r.p, r.net))) continue;
+      const blur = !same && !named && (scan(r.p) || scan(q.p)) && (a.some(x => b.some(y => nearly(x, y))) || !!r.name && !!q.name && nearly(key(r.name), key(q.name))), clash = !same && !named && !blur && a.some(x => b.some(y => signal.has(x) === signal.has(y))); // số dây so với số dây, tên tín hiệu so với tên tín hiệu. 133 và 139 trên bản scan: nhiều khả năng là một số bị đọc sai
+      const near = together(r.p, q.p), w = near ? 1 : 0.3; // hai ngăn lộ thường dùng lại cùng số dây, nên khác ngăn thì số dây giống hay khác đều nói lên rất ít
+      if (clash && near && (elsewhere(r, q.p, q.net) || elsewhere(q, r.p, r.net))) continue;
       const pole = shorted(r.net, q.net); if (pole && !same && !named) continue;
       const term = r.term && q.term && key(r.term) === key(q.term), facing = r.dx * q.dx + r.dy * q.dy < -0.7;
-      const order = size[i] > 1 && size[i] === size[j] ? (rank[i] === rank[j] ? 0.6 : 0) : 0, zone = fitOf(r, q) + fitOf(q, r);
-      const s = (same ? 2.5 : 0) + (named ? 3 : 0) + (term ? 2 : 0) - (clash ? 1.6 : 0) + zone + order + (facing ? 0.15 : 0) - Math.abs(r.y / M.pages[r.p].h - q.y / M.pages[q.p].h) * 0.8 - (r.sign && q.sign ? 0.3 * Math.abs(r.p - q.p) : 0) + 0.2;
+      const order = size[i] > 1 && size[i] === size[j] ? (rank[i] === rank[j] ? 0.6 : 0) : 0, zone = fitOf(r, q) + fitOf(q, r) + dead(r, q) + dead(q, r);
+      const s = (same ? 2.5 * w : 0) + (named ? 3 : 0) + (term ? 2 : 0) - (clash ? 1.6 * w : 0) + zone + order + (facing ? 0.15 : 0) - Math.abs(r.y / M.pages[r.p].h - q.y / M.pages[q.p].h) * 0.8 - (r.sign && q.sign ? 0.3 * Math.abs(r.p - q.p) : 0) + 0.2;
       if (r.p === q.p && zone < 1.2 || clash && s < 0) continue; // hai đầu dây trên cùng một trang: phải khớp cả ô tọa độ
       if (strict && zone < -1 && !same && !named && !term) continue; // cả bộ ghi đúng ô mà riêng cặp này lệch hẳn ô: không phải một dây
       if (r.to || q.to) continue;
-      count[i]++; count[j]++; cand.push({ i, j, s: s + (blur ? 1 : 0), clash, blur, proof: same || !!named || !!term });
+      count[i]++; count[j]++; cand.push({ i, j, s: s + (blur ? 1 : 0), clash, blur, spot: crisp && onSpot(r, q) && onSpot(q, r), proof: same && near || !!named || !!term });
     }
   });
   cand.sort((a, b) => b.s - a.s);
   for (const c of cand) {
     const r = R[c.i], q = R[c.j]; if (r.to || q.to) continue;
     // nhiều dây cùng ghi một chỗ mà không có số dây để so thì chỉ là nối theo thứ tự
-    const rival = cand.some(z => z !== c && (z.i === c.i || z.j === c.j || z.i === c.j || z.j === c.i) && c.s - z.s < 0.9 && z.s > 0), soft = c.blur ? 'blur' : r.soft || q.soft, sure = !c.clash && !soft && (c.proof || !rival && (c.s >= 0.5 || count[c.i] === 1 && count[c.j] === 1));
+    const rival = cand.some(z => z !== c && (z.i === c.i || z.j === c.j || z.i === c.j || z.j === c.i) && !(c.spot && !z.spot) && c.s - z.s < 0.9 && z.s > 0), soft = c.blur ? 'blur' : r.soft || q.soft, sure = !c.clash && !soft && (c.proof || !rival && (c.s >= 0.5 || count[c.i] === 1 && count[c.j] === 1));
     r.to = { p: q.p, n: q.n, ref: q.id }; q.to = { p: r.p, n: r.n, ref: r.id }; r.goal = q.p; q.goal = r.p;
     r.sure = q.sure = sure; r.why = q.why = c.clash ? 'clash' : soft ? (soft === true ? 'mark' : soft) : sure ? 'pair' : 'order';
     M.links.push({ a: r.n, b: q.n, type: 'xref', cost: PASS_COST.xref + (sure ? 0 : 2), sure, label: r.text, la: r.text, lb: q.text, why: r.why, ref: r.id });
@@ -103,7 +112,7 @@ function pairRefs({ M, opposed, shorted, byLabel, pageOf }) {
 }
 
 /** Tham chiếu một chiều: tờ kia không ghi ngược lại. */
-function oneWayRefs({ M, byLabel, pageOf, opposed, shorted }) {
+function oneWayRefs({ M, byLabel, pageOf, opposed, shorted, together }) {
   const terms = new Map(); // cực đấu dây theo trang
   for (const e of M.els) if ((e.type === 'terminal' || e.type === 'pinbox') && (e.full || e.tag)) { const k = e.p + '|' + key(e.full || e.tag); if (!terms.has(k)) terms.set(k, []); terms.get(k).push(e.pins[0].n); }
   const free = M.pages.map(() => null), taken = new Set(M.refs.filter(r => r.to).map(r => r.n));
@@ -118,10 +127,10 @@ function oneWayRefs({ M, byLabel, pageOf, opposed, shorted }) {
       const ok = i => i !== r.net && !opposed(r.net, i);
       for (const s of [...(r.name ? [r.name] : []), ...r.labels]) {
         if (!wireName(s)) continue;
-        const hit = [...(byLabel.get(wireKey(s)) || [])].filter(i => ok(i) && pageOf(i) === q); if (!hit.length) continue;
+        const far = s !== r.name && !together(r.p, q), hit = [...(byLabel.get(wireKey(s)) || [])].filter(i => { if (!ok(i) || pageOf(i) !== q) return false; const n = M.nodes[labelNode(M, i, s)]; return !far || zoneFit(r, gridOf(M.pages[q].grid, n.x, n.y)) >= 1; }); if (!hit.length) continue; // tờ kia ở ngăn khác: cùng số dây chưa đủ, phải đúng cả ô
         return link(near(hit.map(i => labelNode(M, i, s)), q), hit.length === 1 || sameWire(s), 'label', s);
       }
-      const mine = r.term ? [r.term] : M.nets[r.net].els.map(i => M.els[i]).filter(e => e.type === 'terminal' && e.pins[0].n === r.n && e.full).map(e => e.full);
+      const mine = r.term ? [r.term] : !together(r.p, q) ? [] : M.nets[r.net].els.map(i => M.els[i]).filter(e => e.type === 'terminal' && e.pins[0].n === r.n && e.full).map(e => e.full);
       for (const t of mine) { const l = (terms.get(q + '|' + key(t)) || []).filter(n => ok(M.nodes[n].net)); if (l.length) return link(near(l, q), true, 'terminal', t); }
       if (r.col == null && !r.row) return false;
       // đầu dây còn hở nằm đúng ô được chỉ

@@ -298,6 +298,7 @@ function frames(out, B) {
   const top = [];
   for (const r of c) if (!top.some(t => r[0] >= t[0] - 1e-6 && r[2] <= t[2] + 1e-6 && r[1] >= t[1] - 1e-6 && r[3] <= t[3] + 1e-6)) top.push(r);
   const n = r => out.texts.filter(t => t.x >= r[0] && t.x <= r[2] && t.y >= r[1] && t.y <= r[3]).length;
-  const good = top.filter(r => area(r) >= 0.12 * area(top[0]) && n(r) >= 5);
+  const bare = out.texts.length < 5, m = r => out.paths.filter(p => p.pts[0][0] >= r[0] && p.pts[0][0] <= r[2] && p.pts[0][1] >= r[1] && p.pts[0][1] <= r[3]).length; // chữ đã bị phá thành nét thì đếm nét
+  const good = top.filter(r => area(r) >= 0.12 * area(top[0]) && (bare ? m(r) >= 40 : n(r) >= 5));
   return good.length ? good : [];
 }

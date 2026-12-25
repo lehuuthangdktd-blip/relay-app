@@ -4,8 +4,10 @@ import { DSU, hyp, distPointSeg, distPointBox, boxUnion } from './geom.js';
 import { PASS_COST } from './analyze.js';
 import { key, wireKey, poleOf, twin, sourceOf, kindByTag, switchName, looksTag, isLinkPlate } from './labels.js';
 import { fold } from './viet.js';
-import { gridOf } from './naming.js';
-import { resolveRefs } from './sheets.js';
+import { gridOf, zoneBox } from './naming.js';
+import { resolveRefs, zoneFit } from './sheets.js';
+import { clean, readRef } from './refs.js';
+import { signalKey } from './groups.js';
 import { linkPages, labelNode } from './crosslink.js';
 
 export const TYPE_NAME = {
@@ -220,12 +222,14 @@ function indexAll(M) {
   M.pages.forEach((an, p) => {
     if (an) for (const z of an.zones) add({ kind: 'zone', p, box: z.box, x: (z.box[0] + z.box[2]) / 2, y: (z.box[1] + z.box[3]) / 2, at: at(p, z.box[0], z.box[1]), label: z.tag, w: 1, what: 'khung thiết bị' });
   });
+  const names = new Set(M.refs.filter(r => signalKey(r.name)).map(r => key(r.name))); // tên tín hiệu ghi ở các địa chỉ sang tờ khác
   M.nets.forEach((n, i) => {
     for (const s of n.labels) {
       const nd = labelNode(M, i, s), N = M.nodes[nd];
-      add({ kind: 'net', net: i, n: nd, p: N.p, x: N.x, y: N.y, at: at(N.p, N.x, N.y), label: s, w: 3, what: 'số dây' });
+      add({ kind: 'net', net: i, n: nd, p: N.p, x: N.x, y: N.y, at: at(N.p, N.x, N.y), label: s, w: 3, what: names.has(key(s)) ? 'tín hiệu' : 'số dây' });
     }
   });
+  for (const r of M.refs) if (names.has(key(r.name)) && !M.nets[r.net].labels.some(s => key(s) === key(r.name))) add({ kind: 'net', net: r.net, n: r.n, p: r.p, x: r.x, y: r.y, at: r.grid, label: r.name, w: 2.5, what: 'tín hiệu' });
   M.pages.forEach((an, p) => {
     if (!an) return;
     for (const t of an.texts) if (!t.use || t.use === 'ref') add({ kind: 'text', p, x: t.cx, y: t.cy, at: at(p, t.cx, t.cy), label: t.s, w: 8, what: 'chữ trên bản vẽ', mark: t.box });
@@ -239,6 +243,7 @@ const isKind = (M, o, want) => (want === 'net' ? o.kind === 'net' : o.kind === '
 export function search(M, text, limit = 60) {
   const raw = (text || '').trim();
   if (!raw) return [];
+  const a = addressOf(M, raw); if (a) return atAddress(M, a, raw);
   let onPage = null, q = raw;
   const m = /^(.*?)[\s,;]*(trang|tr\.?|tờ|to|sh\.?|sheet)\s*(\d{1,3})$/iu.exec(raw.normalize('NFC'));
   if (m) {
@@ -292,6 +297,35 @@ export function hitTest(M, p, x, y, tolU = 1.2) {
   const w = nearestNode(M, p, x, y, tolU);
   if (w && (!best || (best.kind === 'el' && M.els[best.el].big && w.d < 0.8 * an.u) || (w.d / an.u) * 3 + 0.6 < bs)) return { kind: 'net', net: M.nodes[w.n].net, n: w.n, p, x: w.x, y: w.y };
   return best ? { ...best, p, x, y } : null;
+}
+
+/**
+ * Hiểu một địa chỉ gõ vào ô tìm theo đúng cách ghi trên bản vẽ: "=E02/25", "=E02/25.6", "Q1.K50=E02/25.6". Bỏ dấu = cũng được nếu E02 là một nhóm trong file.
+ * Trả về { page, row, col, name, loc, goals } hoặc null khi không phải địa chỉ.
+ */
+export function addressOf(M, raw) {
+  const s = clean(raw), full = z => readRef(z).find(o => /=/.test(o.loc)), m = /^(?:(.*[ =]))?([A-Z]{1,4}\d{0,3}[A-Z]?)( ?[/.] ?\d.*)$/.exec(s);
+  const o = full(s) || (m && M.X.place.includes('=' + m[2]) ? full(`${m[1] || ''}=${m[2]}${m[3].replace(/^ ?\. ?/, '/')}`) : null); if (!o) return null;
+  const g = /=[^+&]+/.exec(o.loc)[0]; return { ...o, goals: M.sheet.flatMap((v, p) => (v === o.page && M.X.place[p] === g && M.pages[p] ? [p] : [])) };
+}
+/** Các vị trí ứng với một địa chỉ: chỗ được chỉ tới trước, rồi tới các đầu dây đang ghi đúng địa chỉ đó. */
+function atAddress(M, a, raw) {
+  const out = [], hit = (r, s) => out.push({ kind: 'net', net: r.net, n: r.n, p: r.p, x: r.x, y: r.y, at: r.grid, label: r.name || r.text, what: 'tín hiệu', k: key(r.name || r.text), pol: '', s, exact: true });
+  for (const p of a.goals) {
+    const g = goalOf(M, { ...a, goals: [p] }), l = g.ref || a.name || a.col == null ? [] : M.refs.filter(r => r.p === p && +(/\d+$/.exec(r.grid || '') || [NaN])[0] === a.col + (M.colShift || 0) && (!a.row || r.grid[0] === a.row)); // không ghi tên tín hiệu mà ô đó chỉ có một đầu dây thì chính là nó
+    if (g.ref || l.length === 1) hit(g.ref || l[0], 0); else out.push({ kind: 'page', p, box: g.box, at: (a.row || '') + (a.col == null ? '' : a.col + (M.colShift || 0)), label: clean(raw), what: 'địa chỉ trên bản vẽ', s: 0, exact: true });
+  }
+  for (const r of M.refs) if (key(r.text) === key(raw) && !out.some(o => o.n === r.n)) hit(r, 1);
+  return out;
+}
+/** Nơi một địa chỉ chỉ tới: đầu dây hoặc chữ cùng tên tín hiệu ở tờ kia, không có thì ô được ghi. from: trang đang ghi địa chỉ đó. */
+export function goalOf(M, m, from) {
+  const k = signalKey(m.name), fit = r => (r.goals.includes(from) ? 4 : 0) + zoneFit(m, r.grid);
+  if (k) for (const p of m.goals) {
+    const r = M.refs.filter(r => r.p === p && signalKey(r.name) === k).sort((a, b) => fit(b) - fit(a))[0]; if (r) return { p, box: refBox(M, r), ref: r };
+    const t = M.X.marks[p].filter(z => signalKey(z.name) === k).map(z => M.pages[p].texts[z.t])[0] || M.pages[p].texts.find(t => key(t.s) === key(m.name)); if (t) return { p, box: t.box, text: t.s };
+  }
+  const p = m.goals[0]; return { p, box: M.pages[p] && zoneBox(M.pages[p], m.row, m.col == null ? null : m.col + (M.colShift || 0)) };
 }
 
 /** Khung chữ của một tham chiếu trang, gồm cả vòng tròn hoặc mũi tên bao quanh chữ. */

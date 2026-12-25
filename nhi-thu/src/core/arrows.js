@@ -22,6 +22,36 @@ export function isConvex(P) {
 }
 
 /**
+ * Mũi tên đặc mà trong file lại là nhiều nét: viền rời đè lên mảng tô, gạch dày, nét xòe ra từ đỉnh, một nét zíc zắc.
+ * Trả về [{ pts: [đỉnh, hai góc đáy], ids }], ids là chỉ số các nét thuộc mũi tên, để coi cả cụm là một tam giác tô đặc.
+ */
+export function drawnArrows(paths, max) {
+  const S = [], fills = new Grid(max), F = [], at = new Grid(max), body = new Grid(max), all = new Grid(max), used = new Set(), out = [], e = 0.012 * max;
+  paths.forEach((p, i) => {
+    if (p.dash || p.curve || p.pts.length < 2 || p.pts.length > 90) return; const b = boxOfPoints(p.pts), s = Math.max(b[2] - b[0], b[3] - b[1]); if (s > max) return; if (!p.fill || p.stroke) all.insert(i, ...b); if (s < 0.02 * max) return;
+    if (p.fill) { fills.insert(F.length, ...b); F.push(b); if (!p.stroke) return; }
+    const P = p.closed ? [...p.pts, p.pts[0]] : p.pts; for (let j = 1; j < P.length; j++) { const a = P[j - 1], c = P[j], L = hyp(a[0] - c[0], a[1] - c[1]); if (L < 0.02 * max) continue; const k = S.length; S.push({ i, a, b: c, L }); at.insert(2 * k, ...a, ...a); at.insert(2 * k + 1, ...c, ...c); body.insert(k, Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1])); }
+  });
+  const end = j => (j % 2 ? S[j >> 1].b : S[j >> 1].a);
+  for (let j = 0; j < 2 * S.length; j++) {
+    const V = end(j); if (used.has(S[j >> 1].i)) continue; const l = at.near(V[0], V[1], e).filter(k => { const q = end(k); return hyp(q[0] - V[0], q[1] - V[1]) <= e; }); if (l.length < 2 || l[0] < j && l.includes(j) && Math.min(...l) < j) continue;
+    // hai cạnh bên: xòe rộng nhất và dài bằng nhau
+    let A = null, B = null, wide = 0; for (let x = 0; x < l.length; x++) for (let y = 0; y < x; y++) { const P = end(l[x] ^ 1), Q = end(l[y] ^ 1), a = S[l[x] >> 1].L, b = S[l[y] >> 1].L; if (Math.abs(a - b) > 0.08 * Math.max(a, b)) continue; const g = Math.acos(Math.max(-1, Math.min(1, ((P[0] - V[0]) * (Q[0] - V[0]) + (P[1] - V[1]) * (Q[1] - V[1])) / (a * b)))); if (g > wide && g < 1.25) { wide = g; A = P; B = Q; } }
+    if (wide < 0.2) continue;
+    const T = [V, A, B], b = boxOfPoints(T), size = Math.max(b[2] - b[0], b[3] - b[1]), tol = 0.06 * size, own = body.query(b[0] - tol, b[1] - tol, b[2] + tol, b[3] + tol).filter(k => within(S[k].a, T, tol) && within(S[k].b, T, tol));
+    const solid = fills.query(...b).some(k => F[k].every((v, n) => Math.abs(v - b[n]) <= 0.15 * size)); if (!solid && own.length < 7) continue; // viền rỗng thì để cho phần nhận đi ốt, mũi tên rỗng
+    const ids = all.query(b[0] - tol, b[1] - tol, b[2] + tol, b[3] + tol).filter(i => !used.has(i) && paths[i].pts.every(q => within(q, T, tol))); if (!ids.length) continue;
+    ids.forEach(i => used.add(i)); out.push({ pts: T, ids });
+  }
+  return out;
+}
+/** Điểm q nằm trong tam giác T, cho phép lệch ra ngoài e. */
+function within(q, T, e) {
+  let s = 0, inside = true; for (let i = 0; i < 3; i++) { const [a, b] = [T[i], T[(i + 1) % 3]], z = (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]); if (s && z * s < 0) inside = false; if (z) s = Math.sign(z); }
+  return inside || [0, 1, 2].some(i => distPointSeg(q[0], q[1], { x1: T[i][0], y1: T[i][1], x2: T[(i + 1) % 3][0], y2: T[(i + 1) % 3][1] }).d <= e);
+}
+
+/**
  * obl: nét xiên, hv: nét ngang, dọc. Trả về { arrows, flags, used }: used là các nét thuộc ký hiệu, cần bỏ khỏi dây dẫn.
  */
 export function findArrows({ obl, hv, tris, u }) {
@@ -47,6 +77,15 @@ export function findArrows({ obl, hv, tris, u }) {
     const e = 0.16 * la, H = Math.abs(A[0] - B[0]) < e && Math.abs((A[1] + B[1]) / 2 - V[1]) < e, W = Math.abs(A[1] - B[1]) < e && Math.abs((A[0] + B[0]) / 2 - V[0]) < e; if (H === W) continue;
     const run = H ? Math.abs(V[0] - A[0]) : Math.abs(V[1] - A[1]), half = (H ? Math.abs(A[1] - B[1]) : Math.abs(A[0] - B[0])) / 2, g = Math.atan2(half, run); if (g < 0.2 || g > 1.1) continue;
     pairs.push({ i, j: j >> 1, V, A, B, o: H ? 'h' : 'v', dir: Math.sign(H ? V[0] - A[0] : V[1] - A[1]) });
+  }
+  // tam giác rỗng vẽ bằng ba nét rời (hoặc đáy chia làm hai nét): cũng chỉ là mũi tên khi có đúng một dây chạm vào
+  for (const q of pairs) {
+    if (used.has(S[q.i]) || used.has(S[q.j])) continue;
+    const w = hyp(q.A[0] - q.B[0], q.A[1] - q.B[1]), m = [(q.A[0] + q.B[0]) / 2, (q.A[1] + q.B[1]) / 2], on = i => i >= nO && S[i].o !== q.o && S[i].L < 1.15 * w && [[S[i].x1, S[i].y1], [S[i].x2, S[i].y2]].every(z => distPointSeg(z[0], z[1], { x1: q.A[0], y1: q.A[1], x2: q.B[0], y2: q.B[1] }).d <= 0.11 * u);
+    const base = lines.near(m[0], m[1], 0.6 * w).filter(on); if (!base.length || base.reduce((n, i) => n + S[i].L, 0) < 0.85 * w) continue;
+    const own = [q.i, q.j, ...base], hit = new Set(); for (const i of own) for (const j of lines.near(m[0], m[1], 2.5 * w)) if (!own.includes(j) && !used.has(S[j]) && [[S[j].x1, S[j].y1], [S[j].x2, S[j].y2]].some(z => distPointSeg(z[0], z[1], S[i]).d < 0.12 * u)) hit.add(j);
+    for (const z of [q.V, q.A, q.B, m]) for (const j of touching(...z, own)) hit.add(j);
+    if (hit.size !== 1) continue; take(own); const P = [q.V, q.A, q.B]; arrows.push({ pts: P, fill: false, box: boxOfPoints(P) });
   }
   // khung mũi tên vẽ bằng các nét rời: hai cánh nối vào hai cạnh song song, khép lại ở phía sau
   for (const q of pairs) {

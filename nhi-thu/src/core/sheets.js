@@ -2,7 +2,8 @@
 // Quy tắc đọc: số tờ lấy ở khung tên; chữ ở đầu dây là tham chiếu khi hai tờ chỉ qua lại lẫn nhau theo cùng một kiểu ghi.
 import { DSU, distBoxBox } from './geom.js';
 import { key, norm, wireKey, sourceOf, isRating } from './labels.js';
-import { clean, readRef, splitRefs, byRule, LEAD } from './refs.js';
+import { clean, readRef, splitRefs, byRule, places, pageLabel, LEAD } from './refs.js';
+import { titleGroups, nameVotes, groupOf, signalKey, agree } from './groups.js';
 import { gridOf, MARK } from './naming.js';
 import { variants, nearly } from './respell.js';
 
@@ -85,6 +86,7 @@ export function titleNumbers(ans) {
     const before = c.shape.split('#').slice(0, c.k + 1).join('#'), after = c.shape.split('#').slice(c.k + 1).join('#');
     let cue = CUE.test(before.split('#').pop()) ? 2 : 0; if (NOTSELF.test(before.split('#').pop())) cue = -2;
     if (cue >= 0 && c.k === 0 && /^ ?(?:\/|OF|TREN|VON|DE|-) ?#/.test(after)) { const tot = at.map(q => +(q.c.match(/\d+/g)[1] || 0)); if (new Set(tot).size <= Math.max(1, at.length / 3) && at.every((q, i) => q.v <= tot[i])) cue += 1.5; }
+    if (cue === 0 && at.every(q => pageLabel(q.c)?.page === q.v)) cue = 2.5; // khung tên ghi cả nhóm lẫn số tờ: =E02/25
     if (cue === 0) cue = at.slice(0, 3).map(q => cellCue(ans[q.p], q.t)).sort((a, b) => a - b)[Math.floor(Math.min(3, at.length) / 2)];
     Object.assign(c, { cue, inc, diff, near: near.length, score: 2 * inc + cue + at.length / n - (c.wired ? 1.5 : 0) });
   }
@@ -102,7 +104,7 @@ export function titleNumbers(ans) {
     for (let p = 1; p < n - 1; p++) if (no[p] === null && no[p - 1] !== null && no[p + 1] === no[p - 1] + 2) no[p] = no[p - 1] + 1;
     if (!hyps.some(h => h.no.every((v, p) => v === no[p]))) hyps.push({ no, cue: c.cue });
   }
-  return { hyps, ids, locs };
+  return { hyps, ids, locs, atEnd };
 }
 /** Chữ chú thích của ô khung tên: nằm bên trái cùng dòng, hoặc ngay phía trên. */
 function cellCue(an, t) {
@@ -130,9 +132,9 @@ export function zoneFit(o, g) {
 
 /**
  * ans: kết quả từng trang. edits.sheets: số tờ do người dùng khai báo { trang: số tờ }.
- * edits.refs: chữ người dùng đã chỉ { s, to, p, x, y, rx } nghĩa là chữ s ở trang p chỉ sang tờ to, rx là khuôn để hiểu các chữ cùng kiểu;
+ * edits.refs: chữ người dùng đã chỉ { s, to, loc, p, x, y, rx, rg } nghĩa là chữ s ở trang p chỉ sang tờ to (của nhóm loc), rx là khuôn để hiểu các chữ cùng kiểu, rg: khuôn có cả nhóm;
  * { not: s } nghĩa là chữ s không phải tham chiếu.
- * Trả về { refs, marks, sheet, how, skip, off, group, groups }: refs là các tham chiếu ở đầu dây, mỗi cái có goals là các trang có thể là đích;
+ * Trả về { refs, marks, sheet, place, byGroup, how, skip, off, group, groups }: place[trang] là nhóm bản vẽ (=E01), byGroup: địa chỉ trong bộ bản vẽ có ghi nhóm; refs là các tham chiếu ở đầu dây, mỗi cái có goals là các trang có thể là đích;
  * marks[trang] là các tham chiếu khác (vị trí tiếp điểm, cuộn dây) chỉ dùng để mở trang; skip[trang] là các chữ không còn được coi là số dây;
  * off[trang] là các ký hiệu chuyển trang bị nhận nhầm thành thiết bị.
  */
@@ -150,7 +152,7 @@ export function resolveRefs(ans, edits = {}) {
     for (const [i, z] of said[p]) if (!list.some(r => r.t.includes(i))) { const e = nearEnd(an, an.texts[i]); if (e) list.push({ n: e.n, el: e.el, term: !!e.term, arrow: e.arrow, t: [i], text: z.s, where: 'far', opt: [], dx: e.dx, dy: e.dy }); }
     for (const r of list) {
       if (dead.has(clean(r.text))) continue;
-      const mine0 = r.t.map(i => said[p].get(i)).find(Boolean); const said1 = mine0 && [{ ...(readRef(r.text).find(o => o.page === mine0.to) || { row: null, col: null, name: '', loc: '', doc: '', term: '' }), page: mine0.to, sure: 3, tpl: '=' }];
+      const mine0 = r.t.map(i => said[p].get(i)).find(Boolean); const said1 = mine0 && [{ ...(readRef(r.text).find(o => o.page === mine0.to) || mine0.rx && byRule(r.text, mine0) || { row: null, col: null, name: '', loc: '', doc: '', term: '' }), page: mine0.to, ...(mine0.loc && { loc: mine0.loc }), sure: 3, tpl: '=' }];
       const taught = said1 || rules.filter(q => suits(q, r)).map(q => { const o = byRule(r.text, q); if (o) o.bare = q.bare; return o; }).filter(Boolean), own = r.t.map(i => an.texts[i]);
       // chữ đã được dùng làm tên thiết bị, số chân khác thì không phải tham chiếu
       if (!taught.length && own.some(t => /^(?:tag|pin|terminal|zone|grid)$/.test(t.use || '') && !(r.el >= 0 && t.on?.e === r.el))) continue;
@@ -159,7 +161,12 @@ export function resolveRefs(ans, edits = {}) {
       (opt.length ? E : lost).push({ ...r, p, opt: opt.map(o => ({ ...o })), x: nd.x, y: nd.y, grid: gridOf(an.grid, nd.x, nd.y), keys: new Set(labels.filter(s => !/^\d$/.test(s)).map(wireKey)), sym: r.where === 'in' || r.arrow });
     }
   });
-  const hasLoc = T.locs.some(s => s.size), idCache = new Map(), isAt = (q, z) => T.locs[q].has(z) || scan[q] && (!T.locs[q].size || [...T.locs[q]].some(y => nearly(y, z)));
+  const idCache = new Map(), regions = named(), V = nameVotes(E, N);
+  /** Trang q có đúng nhóm loc không: 0 khác nhóm, 1 chưa biết nhóm của trang, 2 trở lên là đúng nhóm; vị trí (+R01) chỉ dùng để chọn trang hợp hơn. */
+  const fits = (h, q, loc) => {
+    let s = 3; for (const z of places(loc)) { const l = [...h.locs[q]].filter(y => y[0] === z[0]), hit = l.includes(z) || scan[q] && l.some(y => nearly(y, z)); if (hit) continue; if (z[0] === '=') { if (l.length) return 0; s = 1; } else s = Math.min(s, l.length ? 2 : 2.5); }
+    return s;
+  };
   const idOf = d => { // các trang có mã bản vẽ d; mã có thể được ghi tắt: NT-05 thay cho PH-NT-05
     const k = key(d); if (idCache.has(k)) return idCache.get(k); let r = T.ids.get(k);
     if (!r && k.length > 3) { const l = [...T.ids].filter(([id]) => id.endsWith(':' + k)); if (l.length === 1) r = l[0][1]; }
@@ -170,7 +177,8 @@ export function resolveRefs(ans, edits = {}) {
   const goals = (h, e, o) => {
     o.id = false; if (o.doc && o.sure < 3) { const q = idOf(o.doc); if (q.length) { o.id = true; return q; } if (o.sure < 1) return []; }
     let l = h.off ? [o.page + h.off[e.p] - 1].filter(q => q >= 0 && q < N) : h.no.flatMap((v, q) => (v === o.page ? [q] : []));
-    if (o.loc && hasLoc) { const w = o.loc.match(/[=+&][^=+&]+/g) || [], f = l.filter(q => w.every(z => isAt(q, z))); if (f.length) return f; if (!w.every(z => isAt(e.p, z))) return []; }
+    if (o.loc && places(o.loc).length) { const f = l.map(q => [q, fits(h, q, o.loc)]), m = Math.max(0, ...f.map(z => z[1])); if (m || groupOf(places(o.loc)) || regions) return m ? f.filter(z => z[1] === m).map(z => z[0]) : []; }
+    else if (l.length > 1 && groupOf(h.locs[e.p])) { const f = l.filter(q => groupOf(h.locs[q]) === groupOf(h.locs[e.p])); if (f.length) return f; } // không ghi nhóm thì là cùng nhóm
     if (G.groups.length && group[e.p] >= 0) { const f = l.filter(q => group[q] === group[e.p]); l = f.length ? f : l.filter(q => group[q] < 0); }
     if (l.length > 1 && h.part) { const f = l.filter(q => h.part[q] === h.part[e.p]); if (f.length) l = f; }
     return l;
@@ -178,6 +186,7 @@ export function resolveRefs(ans, edits = {}) {
   // ---- chấm điểm một phương án số tờ ----
   const meet = (e, o, x, z) => { // hai chữ chỉ qua lại nhau: có thêm bằng chứng cùng tên dây hoặc đúng ô không
     const name = o.name && z.name && key(o.name) === key(z.name), fit = zoneFit(o, x.grid) + zoneFit(z, e.grid);
+    if (!name && signalKey(o.name) && signalKey(z.name) && !nearly(signalKey(o.name), signalKey(z.name))) return 0; // hai tên tín hiệu khác nhau là hai mạch
     return name || [...e.keys].some(k => x.keys.has(k)) || o.name && x.keys.has(wireKey(o.name)) || fit >= 1.3 || o.term && o.term === z.term ? 2 : fit < 0 ? 0 : 1;
   };
   const judge = h => {
@@ -194,7 +203,7 @@ export function resolveRefs(ans, edits = {}) {
     const ok = new Set();
     for (const [k, t] of S) {
       const share = t.c / t.n, many = new Set(E.filter(e => e.opt.some(o => o.tpl === k)).map(e => e.p)).size;
-      if (t.sure >= 3 || /W|\//.test(k[0]) || / W/.test(k) || /\|W/.test(k) || /^\(?W/.test(k)) { ok.add(k); continue; }
+      if (t.sure >= 3 || /W|\//.test(k[0]) || / W/.test(k) || /\|W/.test(k) || /^\(?W/.test(k) || t.sure >= 2 && /^N?L/.test(k)) { ok.add(k); continue; } // NL: có tên nhóm =E02/25
       // tờ 1 có mấy chỗ ghi 2 thì tờ 2 cũng có bấy nhiêu chỗ ghi 1: đủ tin dù chữ không kèm số dây hay tọa độ ô
       let lo = 0, hi = 0; for (const [w, c] of t.pq) { const a = Math.floor(w / N), b = w % N, d = t.pq.get(b * N + a) || 0; lo += Math.min(c, d); hi += Math.max(c, d); }
       if (t.sure === 0 && !t.self && t.c >= 4 && share >= 0.8 && lo >= 0.8 * hi) { ok.add(k); continue; }
@@ -214,13 +223,18 @@ export function resolveRefs(ans, edits = {}) {
     }
     return { h, score, S, ok, pick: E.map(e => e.pick && { ...e.pick }) };
   };
-  // ---- các phương án: khung tên, tên file, hoặc lệch đều so với thứ tự trang ----
+  // ---- các phương án: khung tên, tên tín hiệu trùng nhau ở hai tờ, tên file, hoặc lệch đều so với thứ tự trang ----
   let hyps = [];
-  for (const t of T.hyps) hyps.push({ how: 'title', no: t.no, cue: t.cue });
+  const gT = T.locs.map(groupOf), gV = V.loc.map(z => (z ? groupOf(places(z)) : '')), titleFirst = agree(gT, gV) >= 0.6, L0 = T.locs.map((set, p) => new Set(gV[p] && (!gT[p] || !titleFirst && gT[p] !== gV[p]) ? [...places(V.loc[p]), ...[...set].filter(z => z[0] !== '=' && !V.loc[p].includes(z[0]))] : set));
+  const fill = (a, b) => (agree(a, b) >= 0.6 ? a.map((v, p) => v ?? b[p]) : a);
+  for (const t of T.hyps) hyps.push({ how: 'title', no: fill(t.no, V.no), cue: t.cue });
+  if (V.no.some(v => v !== null)) hyps.push({ how: 'names', no: T.hyps.reduce((a, t) => fill(a, t.no), V.no), cue: 0.4 });
   const names = ans.map(an => (/(\d+)\D*$/.exec(an?.file || '') || [])[1]); if (N > 1 && names.every(Boolean) && new Set(names).size === N) hyps.push({ how: 'file', no: names.map(Number), cue: 0.5 });
   for (const off of offsets(E, N, group, G.groups)) hyps.push({ how: 'order', off, cue: off.every(d => d === 0) ? 0.2 : 0 });
-  // trang người dùng đã khai báo thì theo khai báo, các trang còn lại theo từng phương án trên
-  const own = edits.sheets; if (own) hyps = hyps.map(h => ({ how: 'user', cue: h.cue, no: ans.map((_, p) => (p in own ? +own[p] || null : h.no ? h.no[p] : p + 1 - h.off[p])) }));
+  for (const h of hyps) h.locs = L0;
+  // trang người dùng đã khai báo thì theo khai báo (số tờ, hoặc cả nhóm: "=E02/25"), các trang còn lại theo từng phương án trên
+  const own = edits.sheets; if (own) { const said = p => { const v = String(own[p]), m = pageLabel(v); return m || { page: +(/\d+/.exec(v) || [0])[0] || null, loc: '' }; };
+    const L1 = L0.map((set, p) => { const z = p in own && said(p).loc; return z ? new Set([...places(z), ...[...set].filter(y => !z.includes(y[0]))]) : set; }); hyps = hyps.map(h => ({ how: 'user', cue: h.cue, locs: L1, no: ans.map((_, p) => (p in own ? said(p).page : h.no ? h.no[p] : p + 1 - h.off[p])) })); }
   let best = null; for (const h of hyps) { const r = judge(h); if (!best || r.score > best.score + 1e-9) best = r; }
   if (scan.some(Boolean)) reread();
   // ---- kết quả ----
@@ -240,9 +254,25 @@ export function resolveRefs(ans, edits = {}) {
   // các tham chiếu khác trên bản vẽ (bảng tra tiếp điểm, vị trí cuộn dây): không phải chỗ dây sang tờ, chỉ để bấm mở trang
   const marks = ans.map((an, p) => (an ? an.texts.flatMap((t, i) => {
     const o = t.opt?.[0]; if (!o || o.sure < 2 || skip[p].has(i) || dead.has(clean(t.s)) || !(o.word || best.ok.has(o.tpl) || o.tpl[0] === '/')) return [];
-    o.g = goals(best.h, { p }, o); const g = o.g.filter(q => q !== p || o.row || o.col != null); return g.length ? [{ t: i, page: o.page, row: o.row, col: o.col, name: o.name, goals: g }] : [];
+    o.g = goals(best.h, { p }, o); const g = o.g.filter(q => q !== p || o.row || o.col != null); if (!g.length && (o.g.length || !/=/.test(o.loc))) return []; // địa chỉ ghi đủ nhóm mà tờ đó không có trong file thì vẫn giữ, để báo đúng tờ nào thiếu
+    return [{ t: i, page: o.page, row: o.row, col: o.col, name: o.name, loc: o.loc, goals: g }];
   }) : []));
-  return { ...G, refs, marks, sheet, how: best.h.how, skip, off, locs: T.locs, titles: T.hyps };
+  // ngăn lộ này không dùng chung số dây, tên hàng kẹp với ngăn lộ khác: đã đọc được nhóm (=E01, =E02) thì chia cụm trang theo nhóm
+  const place = best.h.locs.map(groupOf), kinds = [...new Set(place.filter(Boolean))], own2 = !edits.groups && kinds.length > 1 && { group: place.map(z => kinds.indexOf(z)), groups: kinds.map(k => place.flatMap((z, p) => (z === k ? [p] : []))) };
+  const byGroup = kinds.length > 1 || refs.some(r => /=/.test(r.loc)) || marks.some(l => l.some(m => /=/.test(m.loc)));
+  return { ...G, ...own2, refs, marks, sheet, place, byGroup, how: best.h.how, skip, off, locs: best.h.locs, titles: T.hyps };
+
+  /** Bổ sung tên nhóm cho khung tên, và hiểu lại "TRIP E02/25.4", "E02/25.4": E02 là nhóm bản vẽ chứ không phải tên dây. Trả về true khi bộ bản vẽ có chia nhóm. */
+  function named() {
+    const want = new Map(), last = /^(?:(.*) )?([A-Z]{1,4}\d{1,3}[A-Z]?)$/;
+    for (const set of T.locs) for (const z of set) if (z[0] === '=') want.set(z.slice(1), true);
+    for (const e of E) for (const o of e.opt) { for (const z of places(o.loc || '')) if (z[0] === '=') want.set(z.slice(1), true); }
+    const sure = new Set(want.keys()); for (const e of E) for (const o of e.opt) if (/^N\//.test(o.tpl)) { const m = last.exec(o.name); if (m && !want.has(m[2])) want.set(m[2], false); }
+    if (want.size) titleGroups(ans, T.locs, want, T.atEnd);
+    const have = new Set(T.locs.flatMap(set => [...set].filter(z => z[0] === '=').map(z => z.slice(1)))); if (!have.size) return false;
+    for (const e of E) for (const o of [...e.opt]) { const m = /^N\//.test(o.tpl) && last.exec(o.name); if (m && (have.has(m[2]) || sure.has(m[2]))) e.opt.unshift({ ...o, name: m[1] || '', loc: '=' + m[2], sure: 2, tpl: (m[1] ? 'N' : '') + 'L' + o.tpl.slice(1) }); }
+    return true;
+  }
 
   /**
    * Bản scan: tờ 2 có ba chỗ chỉ về tờ 1 mà tờ 1 chỉ có hai chỗ chỉ sang tờ 2 thì còn một chữ ở tờ 1 bị đọc sai.

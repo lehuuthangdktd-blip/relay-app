@@ -14,7 +14,7 @@ Kết quả đọc từ nét vẽ, không phải hiện trạng đấu nối. B�
 2. Bấm "Mở bản vẽ" và chọn file, hoặc kéo thả file vào trang. Chọn được nhiều file một lúc, mỗi file là một hoặc nhiều tờ.
 3. Nhập vị trí vào ô phía trên rồi bấm "Dò mạch", hoặc chạm thẳng vào dây trên bản vẽ.
 4. Bấm mũi tên để đi từng đoạn. Nếu có nhiều nhánh cấp song song thì chọn từng nhánh.
-5. Mạch sang trang khác thì trên bản vẽ có nhãn tím "Sang trang 3". Chạm vào nhãn để mở đúng đầu dây ở trang đó, bấm "Về trang" để quay lại.
+5. Mạch sang trang khác thì trên bản vẽ có nhãn tím "Sang trang 3". Chạm vào nhãn, hoặc chạm thẳng vào địa chỉ ghi ở đầu dây (ví dụ `Q1.TRIP_8=E02/25.6`), để mở đúng đầu dây ở trang đó. Bấm "Về trang" để quay lại.
 6. "Sao chép các bước" để dán vào Zalo, "Lưu ảnh" để gửi kèm hình.
 
 Lần đầu mở, ứng dụng hiện sẵn một bản vẽ mẫu đã dò đến cuộn cắt YT1. Ba file trong thư mục `mau/` là cùng bản vẽ đó ở dạng PDF, DXF và ảnh scan để thử.
@@ -28,6 +28,8 @@ Lần đầu mở, ứng dụng hiện sẵn một bản vẽ mẫu đã dò đ�
 | Cực hàng kẹp | `X1:7` hoặc `X1 7` |
 | Số dây | `133` hoặc `dây 133` |
 | Chỉ tìm trong một trang | `K1 trang 2` |
+| Địa chỉ ghi trên bản vẽ | `=E02/25.6`, hoặc cả tờ: `=E02/25` |
+| Tên tín hiệu ghi trước địa chỉ | `Q1.TRIP_8` |
 
 ### Màu trên bản vẽ
 
@@ -44,7 +46,7 @@ Với mỗi tiếp điểm, danh sách ghi trạng thái vẽ (thường mở, t
 
 | File | Dùng được | Ghi chú |
 |---|---|---|
-| PDF xuất từ phần mềm CAD | Tốt nhất | Đọc trực tiếp nét vẽ và chữ, kể cả chữ dạng nét SHX |
+| PDF xuất từ phần mềm CAD | Tốt nhất | Đọc trực tiếp nét vẽ và chữ. Chữ phông SHX của AutoCAD nằm trong PDF dưới dạng nét rời cũng đọc được, xem mục "Chữ vẽ bằng nét" |
 | DXF | Tốt nhất | Mỗi layout là một tờ |
 | PDF scan | Được, kém chính xác hơn | Nên scan 300 dpi trở lên. Phải so lại tên và số với bản gốc |
 | Ảnh chụp JPG, PNG | Được, kém chính xác hơn | Tự nắn ảnh méo, tự xoay theo chiều chữ. Xem mục dưới |
@@ -73,7 +75,26 @@ Cực dương không bao giờ được nối với cực âm, kể cả khi tr�
 
 Trên bản scan và ảnh chụp, chữ bị đọc sai một ký tự được đoán lại khi khớp kiểu ghi chung của bộ bản vẽ và tờ kia còn một chỗ chỉ ngược lại chưa có cặp. Chỗ nối theo chữ đoán lại luôn được đánh dấu vàng.
 
-Các kiểu ghi đã thử: `/2.1`, `2.1`, `2/A1`, `2-A1`, `101/2.1`, `101 (2.1)`, `SH.2`, `SHEET 2 (A1)`, `TO SHEET 2`, `Đến tờ 2`, `Xem trang 2, ô A1`, `=D01+R01/2.1`, `NT-02/A1`, số tờ trong khung mũi tên hoặc vòng tròn, viết hai dòng, viết trên dây. Số tờ lấy ở khung tên, không lấy theo thứ tự trang trong file, nên file có thêm bìa và mục lục vẫn nối đúng. Mở nhiều file cùng lúc mà file nào cũng đánh số tờ từ 1 thì các trang chỉ được nối trong cùng một file.
+Các kiểu ghi đã thử: `/2.1`, `2.1`, `2/A1`, `2-A1`, `101/2.1`, `101 (2.1)`, `SH.2`, `SHEET 2 (A1)`, `TO SHEET 2`, `Đến tờ 2`, `Xem trang 2, ô A1`, `=D01+R01/2.1`, `Q1.TRIP_8=E02/25.6`, `Q1.TRIP_8 =E02/25.6`, `=E02/25.6`, `NT-02/A1`, số tờ trong khung mũi tên hoặc vòng tròn, viết hai dòng, viết trên dây. Số tờ lấy ở khung tên, không lấy theo thứ tự trang trong file, nên file có thêm bìa và mục lục vẫn nối đúng. Mở nhiều file cùng lúc mà file nào cũng đánh số tờ từ 1 thì các trang chỉ được nối trong cùng một file.
+
+### Địa chỉ có tên nhóm bản vẽ
+
+Bộ bản vẽ nhiều ngăn lộ thường chia nhóm (`=E01`, `=E02`), số tờ đánh lại từ đầu trong từng nhóm. Địa chỉ `Q1.TRIP_8=E02/25.6` được đọc như sau:
+
+| Phần | Ý nghĩa |
+|---|---|
+| `Q1.TRIP_8` | Tên tín hiệu, giống nhau ở hai đầu dây |
+| `=E02` | Nhóm bản vẽ (ngăn lộ, tủ) |
+| `25` | Số tờ trong nhóm đó |
+| `6` | Cột trên lề tờ bản vẽ |
+
+Ứng dụng tìm tờ 25 của nhóm `=E02`, rồi đến đầu dây có cùng tên tín hiệu ở cột 6. Tên nhóm và số tờ lấy ở khung tên; khung tên không ghi rõ thì suy ra từ các địa chỉ hai đầu chỉ qua lại nhau. Hai ngăn vẽ giống hệt nhau, trùng cả số dây lẫn hàng kẹp, không bị nối lẫn vào nhau.
+
+Tờ được chỉ tới không có trong file thì ứng dụng báo rõ thiếu tờ nào, ví dụ "tờ =E02/31 không có trong file này". Khi đó mở lại và chọn cùng lúc các file có tờ đó.
+
+### Chữ vẽ bằng nét
+
+Nhiều PDF in từ phần mềm CAD không chứa chữ mà chỉ có các nét vẽ ra hình chữ. Ứng dụng tự nhận các nét này, đọc thành chữ rồi mới dò mạch, nên vòng của số 0, 6, 8 không còn bị hiểu là cực đấu dây. Ký tự nào không đọc chắc được ghi là `□`. Ký tự đã gặp được nhớ theo từng bản vẽ, lần sau mở lại không phải đọc lại.
 
 ### Xem lại và sửa chỗ nối trang
 
@@ -85,13 +106,13 @@ Mở trình đơn, chọn "Chỗ chuyển trang" để xem mọi chỗ, chỗ ch
 | Hiểu sai chữ, ví dụ tỷ số biến dòng `100/5` | Chạm vào chữ, bấm "Chỉ sang tờ khác", chọn "Không chỉ sang tờ nào" |
 | Nối nhầm dây | Chạm vào nhãn tím, bấm "Nối sai, bỏ chỗ này" |
 | Đúng trang nhưng chưa rõ đầu dây nào | Bấm "Nối tay" rồi chạm vào đầu dây ở trang kia |
-| Số tờ ở khung tên bị đọc sai hoặc không có | Bấm "Số tờ của trang", nhập số tờ cho từng trang |
+| Số tờ ở khung tên bị đọc sai hoặc không có | Bấm "Số tờ của trang", nhập số tờ cho từng trang, ví dụ `25` hoặc `=E02/25` |
 
 Thử trước với một mạch đã biết chắc. Đi hết các chỗ chuyển trang của mạch đó, đúng cả thì mới dùng cho mạch khác trong cùng bộ bản vẽ.
 
 ## Nhiều tủ dùng trùng số dây
 
-Bộ bản vẽ nhiều ngăn lộ thường lặp lại cùng sơ đồ với cùng số dây. Ứng dụng tự chia trang thành cụm, mỗi cụm là một tủ, và chỉ nối số dây trùng nhau trong cùng một cụm. Nếu chia chưa đúng, mở trình đơn, chọn "Cụm trang theo tủ" và ghi trang của từng tủ, mỗi tủ một dòng:
+Bộ bản vẽ nhiều ngăn lộ thường lặp lại cùng sơ đồ với cùng số dây. Bộ bản vẽ có tên nhóm (`=E01`, `=E02`) thì mỗi nhóm là một cụm. Không có tên nhóm thì ứng dụng tự chia trang thành cụm, mỗi cụm là một tủ. Số dây trùng nhau chỉ được nối trong cùng một cụm. Nếu chia chưa đúng, mở trình đơn, chọn "Cụm trang theo tủ" và ghi trang của từng tủ, mỗi tủ một dòng:
 
 ```
 1-3
@@ -116,7 +137,7 @@ Mở trình đơn, chọn "Xem các mạch đã nhận ra". Mỗi mạch nối l
 | Gõ tên tìm đúng vị trí, file PDF từ phần mềm | 93,2% của 516 vị trí |
 | Số dây gắn đúng dây, file PDF từ phần mềm | 363/387 (93,8%) |
 | Nối đúng cặp mũi tên sang trang khác, file PDF từ phần mềm | 178/181 (98,3%), 4 bộ có mũi tên chỉ trang |
-| Đọc đúng nhãn trên bản scan giả lập 300 dpi, nghiêng và có nhiễu | 577/662 (87,2%), 5 trang |
+| Đọc đúng nhãn trên bản scan giả lập 300 dpi, nghiêng và có nhiễu | 584/662 (88,2%), 5 trang |
 | Đọc đúng nhãn trên ảnh chụp giả lập rộng 4000 điểm ảnh, méo phối cảnh 3% | 476/533 (89,3%), 4 trang |
 | Đọc đúng nhãn trên ảnh chụp giả lập rộng 2048 điểm ảnh, méo phối cảnh 3% | 448/533 (84,1%), 4 trang |
 
@@ -126,6 +147,19 @@ Riêng phần sang trang còn được thử trên một bộ 3 tờ tự vẽ, 
 |---|---|
 | File CAD | 130/132. Hai kiểu chưa đạt là `101-2/1` và `2;1` |
 | Bản scan giả lập 200 dpi | 69/72. Ba kiểu chưa đạt dùng dấu `#`, `*`, `[ ]` mà bộ đọc ảnh không có |
+
+Địa chỉ có tên nhóm bản vẽ (`Q1.TRIP_8=E02/25.6`) được đo trên các bộ 12 tờ, 3 nhóm, tự tạo bằng máy tính, mỗi bộ khoảng 90 địa chỉ, có chỗ trùng số dây và trùng hàng kẹp giữa các nhóm. Tính là đúng khi dẫn tới đúng đầu dây bên kia:
+
+| Loại file | Dẫn đúng | Dẫn sai |
+|---|---|---|
+| PDF chữ thật | 630/630 | 0 |
+| PDF chữ vẽ bằng nét, phông kiểu `simplex.shx` | 630/630 | 0 |
+| PDF chữ vẽ bằng nét, phông kiểu ISO 3098 | 630/630 | 0 |
+| DXF, chữ thật và chữ đã bị phá thành nét | 366/366 mỗi loại | 0 |
+| Bản scan giả lập 300 dpi, 5 kiểu ghi, 3 kiểu chữ | 618/628 (98,4%) | 4, trong đó 2 chỗ có đánh dấu vàng |
+| Bản scan giả lập 200 dpi | 88/90 | 2, đều có đánh dấu vàng |
+
+Bộ 60 tờ chữ vẽ bằng nét mở xong trong khoảng 4 giây trên máy tính thử.
 
 Ảnh scan và ảnh chụp ở trên được tạo bằng máy tính từ file PDF, chưa phải ảnh chụp thật.
 
@@ -138,6 +172,8 @@ Riêng phần sang trang còn được thử trên một bộ 3 tờ tự vẽ, 
 - Các tủ có sơ đồ khác nhau nhưng dùng trùng số dây không tự chia cụm được, phải khai báo trong "Cụm trang theo tủ".
 - Nhãn chỉ có chữ (ví dụ TRIP) chỉ được nối khi có mặt ở đúng hai đầu dây hở, và luôn đánh dấu vàng. Tên chân (BO1, COM2) và số dây có một hoặc hai chữ số không tự nối, cần nối tay.
 - Mũi tên sang trang không ghi chữ gì thì ứng dụng không biết trang đích, cần nối tay.
+- Địa chỉ bị đọc thiếu một ký tự: thiếu ở tên tín hiệu hoặc số cột thì vẫn dẫn được, thiếu ở tên nhóm hoặc số tờ thì không, phải bấm "Chỉ thêm một chỗ".
+- Chữ vẽ bằng nét theo phông lạ có thể đọc sai vài ký tự, nhất là chữ tiếng Việt có dấu. Tên và số trên mạch cần so lại với bản gốc.
 - Hai tủ có hàng kẹp trùng tên (cùng là X1): ứng dụng so số dây và cực tính ở các cực chung để biết là một hay hai hàng kẹp. Không có số dây để so thì chỗ nối được đánh dấu vàng.
 - Danh sách hiện tối đa 12 nhánh cấp song song.
 

@@ -4,7 +4,7 @@
 import { hyp, fitCircle, boxOfPoints, median, Grid, DSU } from './geom.js';
 import { fixLegacyVietnamese } from './viet.js';
 import { respell } from './respell.js';
-import { isFlag, isConvex } from './arrows.js';
+import { isFlag, isConvex, drawnArrows } from './arrows.js';
 
 const HALF_PI = Math.PI / 2;
 
@@ -168,7 +168,9 @@ export function normalize(raw) {
     else circles.push({ cx: f.cx, cy: f.cy, r: f.r, fill: !!p.fill, dash: !!p.dash });
   };
 
-  for (const p of joinShards(raw.paths || [], u)) {
+  const drawn = drawnArrows(raw.paths || [], 4.5 * u), gone = new Set(drawn.flatMap(a => a.ids));
+  const paths = drawn.length ? [...raw.paths.filter((_, i) => !gone.has(i)), ...drawn.map(a => ({ pts: a.pts, closed: true, curve: false, stroke: false, fill: true, lw: 0, dash: false }))] : raw.paths || [];
+  for (const p of joinShards(paths, u)) {
     let pts = p.pts;
     if (!pts.length) continue;
     const bb = boxOfPoints(pts), bw = bb[2] - bb[0], bh = bb[3] - bb[1];
