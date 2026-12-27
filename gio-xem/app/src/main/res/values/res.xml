@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lock_title">Đã hết thời gian xem</string>
+    <string name="lock_message">Tập trung học tập để tạo giá trị cho bản thân</string>
+    <string name="a11y_desc">Cho phép Giờ Xem hiện màn hình khóa khi hết thời gian xem. Ứng dụng không đọc nội dung trên màn hình.</string>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+    <color name="bg">#0F1B2D</color>
+    <color name="accent">#FFC24B</color>
+</resources>

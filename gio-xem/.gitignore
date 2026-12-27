@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# Khóa ký APK: không bao giờ đưa lên repo công khai
+keystore.properties
+*.jks
