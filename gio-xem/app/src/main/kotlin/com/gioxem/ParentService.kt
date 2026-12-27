@@ -88,6 +88,9 @@ class ParentService : Service() {
             Status.WARN -> "${s.name}: còn ${duration(s.remainingSec)}" to "Lúc ${hhmm(s.at)}. Đã xem ${duration(s.usedSec)} trên ${duration(s.limitSec)}."
             Status.EXPIRED -> "${s.name}: đã hết thời gian xem" to "$locked Hôm nay đã xem ${duration(s.usedSec)}."
             Status.WINDOW -> "${s.name}: ngoài giờ được xem" to "$locked Hôm nay đã xem ${duration(s.usedSec)}."
+            Status.UNPROTECTED -> "${s.name}: bảo vệ vừa bị tắt" to "Lúc ${hhmm(s.at)}. " +
+                (if (s.canLock) "Khóa Cài đặt hoặc chống gỡ ứng dụng không còn bật." else "Màn hình sẽ KHÔNG khóa khi hết giờ.") +
+                " Kiểm tra lại trên máy đó."
             else -> return
         }
         val code = r.link.code
@@ -99,14 +102,16 @@ class ParentService : Service() {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(App.openApp(this)).setAutoCancel(true).setWhen(s.at).setShowWhen(true)
             .setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL)
-            .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Thêm 15 phút", grant).build())
-            .build()
-        getSystemService(NotificationManager::class.java).notify(code, ALERT_ID, n)
+        // Báo mất bảo vệ là thông báo riêng, để tin "còn 5 phút" đến sau không thay mất nó.
+        val off = s.event == Status.UNPROTECTED
+        if (!off) n.addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Thêm 15 phút", grant).build())
+        getSystemService(NotificationManager::class.java).notify(code, if (off) OFF_ID else ALERT_ID, n.build())
     }
 
     companion object {
         private const val ACTION_GRANT = "com.gioxem.GRANT"
         private const val ALERT_ID = 10
+        private const val OFF_ID = 11
         var instance: ParentService? = null
             private set
 

@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
@@ -29,11 +30,14 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
 import com.gioxem.App
+import com.gioxem.Calls
 import com.gioxem.GuardService
 import com.gioxem.LockAccessibilityService
 import com.gioxem.ParentService
+import com.gioxem.R
 import com.gioxem.Remote
 import com.gioxem.Role
+import com.gioxem.SettingsGuard
 import com.gioxem.Store
 import com.gioxem.core.Command
 import com.gioxem.core.Link
@@ -68,8 +72,6 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         App.startForRole(this)
-        if (unlocked && SystemClock.elapsedRealtime() - grantingAt > 300_000) { unlocked = false; home() }
-        grantingAt = 0
         ParentService.onChange = ::redraw
         if (store.role == Role.PARENT) askAll()
         main.post(object : Runnable {
@@ -80,11 +82,19 @@ class MainActivity : Activity() {
         })
     }
 
+    /** Không đặt ở onStart: trên tivi, Cài đặt chỉ hiện đè một bên nên khi quay lại ứng dụng không chạy qua onStart. */
+    override fun onResume() {
+        super.onResume()
+        if (unlocked && grantingAt != 0L && SystemClock.elapsedRealtime() - grantingAt > 300_000) { unlocked = false; home() }
+        grantingAt = 0
+    }
+
     override fun onStop() {
         super.onStop()
         main.removeCallbacksAndMessages(null)
         ParentService.onChange = null
-        if (unlocked && grantingAt == 0L) { unlocked = false; home() }
+        // Rời ứng dụng mà không phải để đi cấp quyền: khóa lại ngay, kể cả khi ba mẹ quên bấm Xong.
+        if (unlocked && grantingAt == 0L) { unlocked = false; SettingsGuard.endPass(); home() }
     }
 
     private fun redraw() { if (live && !touching) screen() }
@@ -101,10 +111,14 @@ class MainActivity : Activity() {
         if (b != null) b() else super.onBackPressed()
     }
 
-    private fun home() = when (store.role) {
-        Role.NONE -> chooseRole()
-        Role.CHILD -> if (store.hasPin) childHome() else setupPin()
-        Role.PARENT -> parentHome()
+    /** Bản riêng cho điện thoại ba mẹ, không có phần khóa máy. */
+    private val parentOnly by lazy { resources.getBoolean(R.bool.parent_only) }
+
+    private fun home() = when {
+        parentOnly && (tv || store.role == Role.CHILD) -> wrongFile()
+        store.role == Role.NONE -> if (parentOnly) becomeParent() else chooseRole()
+        store.role == Role.CHILD -> if (store.hasPin) childHome() else setupPin()
+        else -> parentHome()
     }
 
     // ---------------------------------------------------------------- Khung màn hình
@@ -167,26 +181,35 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- Chọn vai trò
 
     private fun chooseRole(): Unit = page("Máy này dùng để làm gì?", self = ::chooseRole) {
-        val child = button(if (tv) "Tivi cần giới hạn giờ xem" else "Máy của con, cần giới hạn giờ xem", primary = tv) {
+        note("Điện thoại ba mẹ thì cài file gio-xem-ba-me.apk, rồi ghép nối bằng mã 12 ký tự hiện trên tivi hoặc máy của con.")
+        gap(button(if (tv) "Tivi cần giới hạn giờ xem" else "Máy của con, cần giới hạn giờ xem", primary = true) {
             store.role = Role.CHILD
             home()
-        }
-        val parent = button("Điện thoại của ba mẹ, nhận thông báo", primary = !tv) {
-            store.role = Role.PARENT
-            App.startForRole(this@MainActivity)
-            requestNotifications()
-            home()
-        }
-        note("Cài ứng dụng này trên cả hai máy, rồi ghép nối bằng mã hiện trên tivi.")
-        gap(if (tv) child else parent, 22)
-        gap(if (tv) parent else child)
+        }, 22)
+        if (!tv) gap(button("Điện thoại của ba mẹ, nhận thông báo", onClick = ::becomeParent))
+    }
+
+    private fun becomeParent() {
+        store.role = Role.PARENT
+        App.startForRole(this)
+        requestNotifications()
+        home()
+    }
+
+    private fun wrongFile(): Unit = page("Cài nhầm file", self = ::wrongFile) {
+        note("Bản này chỉ dùng cho điện thoại ba mẹ, không khóa được máy. Hãy cài file gio-xem.apk đè lên, dữ liệu cũ vẫn được giữ.", DANGER)
     }
 
     private fun requestNotifications() {
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
 
-    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) { if (live) screen() }
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+        if (live) screen()
+        // Đã từ chối hai lần thì Android không hỏi lại nữa.
+        if (code == ASK_CALLS && Calls.permissionMissing(this) && !shouldShowRequestPermissionRationale(Manifest.permission.READ_PHONE_STATE))
+            toast("Mở Cài đặt máy, Ứng dụng, Giờ Xem, Quyền, Điện thoại, rồi chọn Cho phép")
+    }
 
     // ---------------------------------------------------------------- Máy của con
 
@@ -241,23 +264,59 @@ class MainActivity : Activity() {
         pad.post { pad.focus() }
     }
 
-    private fun childSettings(): Unit = page("Cài đặt", live = true, back = { unlocked = false; childHome() }, self = ::childSettings) {
+    private fun childSettings(): Unit = page("Cài đặt", live = true, back = ::leaveSettings, self = ::childSettings) {
+        val a11y = LockAccessibilityService.instance != null
+        val canLock = GuardService.canLock(this@MainActivity)
         section("1. Quyền khóa màn hình")
-        if (GuardService.canLock(this@MainActivity)) note("Đã sẵn sàng khóa màn hình khi hết giờ.", OK) else {
-            note("Chưa có quyền. Cấp một trong hai quyền dưới đây.", DANGER)
-            gap(button("Hiển thị trên ứng dụng khác", primary = true) { openOverlaySettings() })
-            gap(button("Trợ năng (nếu tivi không có mục trên)") { openAccessibility() })
-            note("Nếu mục bị mờ không bật được: vào Cài đặt máy, Ứng dụng, Giờ Xem, bấm dấu ba chấm, chọn Cho phép cài đặt bị hạn chế.")
+        when {
+            // Trên điện thoại cần cả quyền này lẫn Hỗ trợ tiếp cận: Android ngắt Hỗ trợ tiếp cận nếu ứng dụng bị bấm "Dừng" trong bảng thông báo.
+            if (tv) canLock else Settings.canDrawOverlays(this@MainActivity) -> note("Đã sẵn sàng khóa màn hình khi hết giờ.", OK)
+            tv -> {
+                note("Chưa có quyền. Chỉ cần bật Hỗ trợ tiếp cận là đủ cho cả mục 1 và mục 2.", DANGER)
+                accessibilityButton("Bật Hỗ trợ tiếp cận")
+                gap(button("Cách khác: Hiện trên các ứng dụng khác") { openOverlaySettings() })
+                note("Đường đi: Cài đặt, Ứng dụng, Quyền truy cập đặc biệt, Hiện trên các ứng dụng khác. Cách này chỉ dùng được cho mục 1.")
+            }
+            else -> {
+                note("Chưa có quyền. Bấm nút dưới, máy hiện danh sách thì chọn Giờ Xem, rồi bật \"Hiện trên các ứng dụng khác\".", DANGER)
+                gap(button("Cấp quyền khóa màn hình", primary = true) { openOverlaySettings() })
+                restrictedNote()
+            }
         }
-        if (!tv) batteryRow()
+        if (!tv) { batteryRow(); callRow() }
 
-        section("2. Ghép với điện thoại ba mẹ")
+        section("2. Chống tắt hoặc gỡ ứng dụng")
+        when {
+            a11y -> note("Đã khóa Cài đặt máy bằng PIN. Nhập đúng PIN thì dùng được trong 5 phút.", OK)
+            tv && !canLock -> note("Bật Hỗ trợ tiếp cận ở mục 1 là có luôn phần này.")
+            else -> {
+                note("Con vẫn mở được Cài đặt máy. Bật Hỗ trợ tiếp cận cho Giờ Xem để máy hỏi PIN khi mở Cài đặt hoặc gỡ ứng dụng.", DANGER)
+                accessibilityButton("Bật khóa Cài đặt bằng PIN")
+            }
+        }
+        if (SettingsGuard.canBlockUninstall(this@MainActivity)) {
+            if (SettingsGuard.uninstallBlocked(this@MainActivity)) {
+                note("Đã chống gỡ ứng dụng.", OK)
+                gap(button("Cho phép gỡ ứng dụng") {
+                    confirm("Tắt chống gỡ? Sau đó ứng dụng có thể bị gỡ khỏi máy.", "Tắt chống gỡ") {
+                        SettingsGuard.pass()
+                        getSystemService(DevicePolicyManager::class.java).removeActiveAdmin(SettingsGuard.admin(this@MainActivity))
+                        main.postDelayed(::redraw, 500)
+                    }
+                })
+            } else gap(button("Bật chống gỡ ứng dụng") {
+                leaveToSettings()
+                if (!open(SettingsGuard.blockUninstallIntent(this@MainActivity))) toast("Máy này không hỗ trợ chống gỡ")
+            })
+        }
+
+        section("3. Ghép với điện thoại ba mẹ")
         note("Mở Giờ Xem trên điện thoại ba mẹ, chọn Thêm thiết bị rồi nhập mã:")
         gap(text(Link.pretty(store.link.code), if (tv) 38f else 30f, ACCENT, true), 6)
         note(if (GuardService.instance?.online == true) "Đã kết nối máy chủ thông báo." else "Đang kết nối máy chủ thông báo. Nếu quá 1 phút chưa xong, kiểm tra mạng của máy.",
             if (GuardService.instance?.online == true) OK else DANGER)
 
-        section("3. Thời gian được xem")
+        section("4. Thời gian được xem")
         note(describe(store.guard.rules), TEXT)
         gap(button("Đổi thời gian được xem") {
             editRules(store.guard.rules, ::childSettings) {
@@ -268,10 +327,16 @@ class MainActivity : Activity() {
             }
         })
 
-        section("4. Khác")
+        section("5. Khác")
         gap(button("Tên máy: ${store.deviceName}") { rename() })
         gap(button("Đổi mã PIN") { setupPin() })
-        gap(button("Xong") { unlocked = false; childHome() }, 22)
+        gap(button("Xong", onClick = ::leaveSettings), 22)
+    }
+
+    private fun leaveSettings() {
+        unlocked = false
+        SettingsGuard.endPass()
+        childHome()
     }
 
     private fun rename(): Unit = page("Tên máy", back = ::childSettings, self = ::rename) {
@@ -288,19 +353,41 @@ class MainActivity : Activity() {
 
     private fun open(i: Intent): Boolean = try { startActivity(i); true } catch (e: ActivityNotFoundException) { false } catch (e: SecurityException) { false }
 
-    private fun openOverlaySettings() {
+    /** Phần này chỉ vào được sau khi nhập PIN, nên không hỏi lại PIN khi sang Cài đặt máy. */
+    private fun leaveToSettings() {
         grantingAt = SystemClock.elapsedRealtime()
+        SettingsGuard.pass()
+    }
+
+    /** Kèm đường đi trong menu, vì nhiều tivi không cho ứng dụng mở thẳng trang này. */
+    private fun LinearLayout.accessibilityButton(label: String) {
+        gap(button(label, primary = true) { openAccessibility() })
+        note(if (tv) "Đường đi: Cài đặt, Hệ thống (tivi đời cũ: Tùy chọn thiết bị), Hỗ trợ tiếp cận hoặc Trợ năng, chọn \"Giờ Xem: khóa màn hình\" rồi bật."
+        else "Trong trang mở ra, chọn \"Giờ Xem: khóa màn hình\" rồi bật công tắc đầu tiên. Không bật phím tắt, vì con có thể dùng phím tắt để tắt lớp khóa này.")
+        // Khi còn thiếu quyền ở mục 1 thì hướng dẫn này đã hiện ở trên.
+        if (!tv && Settings.canDrawOverlays(this@MainActivity)) restrictedNote()
+    }
+
+    /** Android 13 trở lên chặn quyền này với ứng dụng cài từ file, và chỉ hiện mục mở chặn sau khi đã bấm thử một lần. */
+    private fun LinearLayout.restrictedNote() {
+        if (Build.VERSION.SDK_INT >= 33) note("Nếu máy báo \"Chế độ cài đặt bị hạn chế\": đóng thông báo đó, vào Cài đặt máy, Ứng dụng, Giờ Xem, " +
+            "bấm dấu ba chấm góc trên, chọn \"Cho phép các chế độ cài đặt bị hạn chế\", rồi quay lại bật.")
+    }
+
+    private fun openOverlaySettings() {
+        leaveToSettings()
         if (!open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) &&
-            !open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)))
-            toast("Tivi này không có mục đó. Hãy dùng nút Trợ năng bên dưới.")
+            !open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) && !open(Intent(Settings.ACTION_SETTINGS)))
+            toast("Mở Cài đặt của máy, vào Ứng dụng, Quyền truy cập đặc biệt")
+        else if (tv) toast("Vào Ứng dụng, Quyền truy cập đặc biệt, Hiện trên các ứng dụng khác")
     }
 
     private fun openAccessibility() {
-        grantingAt = SystemClock.elapsedRealtime()
-        toast("Chọn \"Giờ Xem: khóa màn hình\" rồi bật lên")
+        leaveToSettings()
         val name = ComponentName(this, LockAccessibilityService::class.java).flattenToString()
-        val i = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).putExtra(":settings:fragment_args_key", name)
-        if (!open(i) && !open(Intent(Settings.ACTION_SETTINGS))) toast("Mở Cài đặt của tivi, vào mục Trợ năng")
+        val direct = open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).putExtra(":settings:fragment_args_key", name))
+        if (!direct) open(Intent(Settings.ACTION_SETTINGS))
+        toast(if (direct) "Chọn \"Giờ Xem: khóa màn hình\" rồi bật" else "Vào Hệ thống hoặc Tùy chọn thiết bị, rồi Hỗ trợ tiếp cận")
     }
 
     // ---------------------------------------------------------------- Quy định, dùng chung cho cả hai máy
@@ -352,7 +439,7 @@ class MainActivity : Activity() {
         else if (ParentService.instance?.online != true) note("Đang kết nối máy chủ thông báo.", DANGER, 14)
         store.remotes.toList().forEach { gap(remoteCard(it), 16) }
         gap(button("Thêm thiết bị", primary = store.remotes.isEmpty()) { addRemote() }, 20)
-        if (store.remotes.isEmpty()) gap(button("Chọn lại loại máy") {
+        if (store.remotes.isEmpty() && !parentOnly) gap(button("Chọn lại loại máy") {
             stopService(Intent(this@MainActivity, ParentService::class.java))
             store.role = Role.NONE
             home()
@@ -447,9 +534,20 @@ class MainActivity : Activity() {
         if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
         note("Máy đang giới hạn pin cho Giờ Xem, ứng dụng có thể bị tắt ngầm.", DANGER, 14)
         gap(button("Cho phép chạy nền") {
+            leaveToSettings()
             open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         })
     }
 
-    private companion object { const val SCROLL = 0x47580001 }
+    private fun LinearLayout.callRow() {
+        if (!Calls.permissionMissing(this@MainActivity)) return
+        note("Khi máy để rung hoặc im lặng, màn hình khóa sẽ che cuộc gọi đến. Android sẽ hỏi quyền gọi và quản lý cuộc gọi, " +
+            "Giờ Xem chỉ dùng để biết máy đang có cuộc gọi.", DANGER, 14)
+        gap(button("Không che cuộc gọi đến") { requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), ASK_CALLS) })
+    }
+
+    private companion object {
+        const val SCROLL = 0x47580001
+        const val ASK_CALLS = 2
+    }
 }

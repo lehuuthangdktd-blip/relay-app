@@ -17,12 +17,19 @@ android {
         applicationId = "com.gioxem"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         // Đổi máy chủ: gradle assembleRelease -PntfyUrl=https://may-chu-cua-ban
         buildConfigField("String", "NTFY_URL", "\"${findProperty("ntfyUrl") ?: "https://ntfy.sh"}\"")
     }
     buildFeatures { buildConfig = true }
+    flavorDimensions += "may"
+    productFlavors {
+        // Tivi và điện thoại của con: đầy đủ
+        create("con") { dimension = "may"; isDefault = true }
+        // Điện thoại ba mẹ: không có quyền khóa máy và trợ năng, xem src/bame
+        create("bame") { dimension = "may" }
+    }
     signingConfigs {
         if (keyProps.isNotEmpty()) create("release") {
             storeFile = rootProject.file(keyProps.getProperty("storeFile"))

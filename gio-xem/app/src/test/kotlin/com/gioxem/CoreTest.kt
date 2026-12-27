@@ -138,6 +138,38 @@ class CoreTest {
         assertTrue(Status.fromJson(j).canLock)
     }
 
+    private val all = Protection.LOCK or Protection.SETTINGS or Protection.UNINSTALL
+    private fun ProtectionWatch.run(now: Int, seconds: Int, byParent: Boolean = false) = (1..seconds).count { check(now, byParent) }
+
+    @Test fun `tat bao ve thi bao dung mot lan`() {
+        val w = ProtectionWatch(0)
+        assertEquals(0, w.run(all, 10))
+        assertEquals(1, w.run(Protection.LOCK, 60))
+        assertEquals(Protection.LOCK, w.saved)
+    }
+
+    @Test fun `ba me tu tat thi khong bao`() {
+        val w = ProtectionWatch(all)
+        w.run(all, 5)
+        assertEquals(0, w.run(0, 10, byParent = true))
+        assertEquals(0, w.run(0, 100))
+    }
+
+    @Test fun `may moi bat cho tro nang chay, qua 90 giay khong thay moi bao`() {
+        assertEquals(0, ProtectionWatch(all).run { run(Protection.LOCK, 80) + run(all, 10) })
+        assertEquals(1, ProtectionWatch(all).run(Protection.LOCK, 200))
+    }
+
+    @Test fun `chuong keo dai qua lau thi bo qua, chuong moi van tinh`() {
+        val g = Grace<String>(90)
+        assertTrue(g.fresh(0, listOf("quen tat")))
+        assertTrue(g.fresh(89, listOf("quen tat")))
+        assertFalse(g.fresh(90, listOf("quen tat")))
+        assertTrue(g.fresh(91, listOf("quen tat", "zalo")))
+        assertFalse(g.fresh(100, emptyList()))
+        assertTrue(g.fresh(101, listOf("quen tat")))
+    }
+
     @Test fun `ma ghep noi`() {
         val c = Link.newCode()
         assertEquals(c, Link.parse(Link.pretty(c).lowercase()))

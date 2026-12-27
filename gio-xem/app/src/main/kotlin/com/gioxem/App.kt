@@ -1,5 +1,7 @@
 package com.gioxem
 
+import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -13,6 +15,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import com.gioxem.net.Publisher
 import com.gioxem.ui.MainActivity
@@ -44,6 +47,7 @@ class App : Application() {
                 Role.PARENT -> ParentService::class.java
                 Role.NONE -> return
             }
+            keepAlive(c)
             try {
                 val i = Intent(c, service)
                 if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
@@ -51,6 +55,16 @@ class App : Application() {
                 // Android 12+ có thể từ chối khi ứng dụng ở nền. Dịch vụ sẽ chạy lại khi mở ứng dụng hoặc khởi động máy.
                 Log.w("GioXem", "startForRole: $e")
             }
+        }
+
+        /**
+         * Mỗi phút kiểm tra lại một lần khi máy đang thức. Android 13 trở lên có nút "Dừng" trong bảng thông báo:
+         * bấm vào là cả ứng dụng bị tắt và không được báo trước, nhưng lịch hẹn giờ vẫn còn.
+         */
+        private fun keepAlive(c: Context) {
+            val again = PendingIntent.getBroadcast(c, 0, Intent(c, BootReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
+            c.getSystemService(AlarmManager::class.java)
+                .setRepeating(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 60_000, 60_000, again)
         }
 
         fun builder(c: Context, channel: String): Notification.Builder =
@@ -62,6 +76,8 @@ class App : Application() {
         fun openApp(c: Context): PendingIntent = PendingIntent.getActivity(
             c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+        // Lint báo nhầm ở bản ba mẹ vì src/bame gỡ bớt dịch vụ. Dịch vụ còn lại vẫn khai báo đủ foregroundServiceType.
+        @SuppressLint("ForegroundServiceType")
         fun goForeground(s: Service, id: Int, text: String) {
             val n = builder(s, CH_SERVICE).setContentTitle("Giờ Xem").setContentText(text)
                 .setContentIntent(openApp(s)).setOngoing(true).build()
@@ -71,6 +87,9 @@ class App : Application() {
     }
 }
 
+/** Khởi động máy, cập nhật ứng dụng, và lịch kiểm tra mỗi phút. */
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) = App.startForRole(c)
+    override fun onReceive(c: Context, i: Intent) {
+        if (GuardService.instance == null && ParentService.instance == null) App.startForRole(c)
+    }
 }

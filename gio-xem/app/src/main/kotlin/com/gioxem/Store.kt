@@ -38,6 +38,10 @@ class Store private constructor(ctx: Context) {
         Link(p.getString("code", null) ?: Link.newCode().also { p.edit().putString("code", it).apply() })
     }
 
+    var protection: Int
+        get() = p.getInt("protection", 0)
+        set(v) = p.edit().putInt("protection", v).apply()
+
     val guard: GuardState = p.getString("guard", null)?.let { orNull { GuardState.fromJson(JSONObject(it)) } } ?: GuardState()
     fun saveGuard() = p.edit().putString("guard", guard.toJson().toString()).apply()
 

@@ -116,6 +116,7 @@ data class Status(
         const val WARN = "warn"
         const val EXPIRED = "expired"
         const val WINDOW = "window"
+        const val UNPROTECTED = "off"
 
         fun fromJson(j: JSONObject) = Status(
             j.getString("ev"), j.getString("n"), j.getLong("at"), j.getInt("u"), j.getInt("l"), j.getInt("r"),

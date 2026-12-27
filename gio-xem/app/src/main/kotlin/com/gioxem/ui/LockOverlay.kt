@@ -1,5 +1,6 @@
 package com.gioxem.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -68,11 +69,8 @@ class LockOverlay(private val service: GuardService) {
         val (ctx, type) = h
         stopPlayback()
         val v = build(ContextThemeWrapper(ctx, R.style.AppTheme), detail, canCall)
-        val p = WindowManager.LayoutParams(MATCH_PARENT, MATCH_PARENT, type,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_FULLSCREEN, PixelFormat.OPAQUE)
-        if (Build.VERSION.SDK_INT >= 28) p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         try {
-            wm(ctx).addView(v, p)
+            wm(ctx).addView(v, fullScreen(type))
             root = v
             owner = ctx
         } catch (e: RuntimeException) { // BadTokenException, SecurityException: quyền bị thu hồi đúng lúc này, nhịp sau thử lại
@@ -164,27 +162,8 @@ class LockOverlay(private val service: GuardService) {
         }
 
         val scroll = ScrollView(c).apply { isFillViewport = true; addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
-        return object : FrameLayout(c) {
-            override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-                val p = pad
-                if (e.keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (e.action == KeyEvent.ACTION_UP && content.childCount > 0) message()
-                    return true
-                }
-                // Phím số trên điều khiển tivi.
-                if (p != null && e.action == KeyEvent.ACTION_DOWN && e.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
-                    p.press((e.keyCode - KeyEvent.KEYCODE_0).toString())
-                    return true
-                }
-                return super.dispatchKeyEvent(e)
-            }
-        }.apply {
-            setBackgroundColor(BG)
-            @Suppress("DEPRECATION")
-            systemUiVisibility = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            addView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            message()
-        }
+        message()
+        return OverlayRoot(c, scroll, ::message) { pad }
     }
 
     private fun grantMenu(c: Context, content: LinearLayout, back: () -> Unit) {
@@ -198,5 +177,34 @@ class LockOverlay(private val service: GuardService) {
         add("Mở đến hết hôm nay") { service.local(Command.OPEN) }
         add("Quay lại", back)
         first.requestFocus()
+    }
+}
+
+fun fullScreen(type: Int) = @Suppress("DEPRECATION") WindowManager.LayoutParams(MATCH_PARENT, MATCH_PARENT, type,
+    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_FULLSCREEN, PixelFormat.OPAQUE).apply {
+    if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+}
+
+/** Khung phủ kín màn hình: chặn phím Back và nhận phím số trên điều khiển tivi. */
+@SuppressLint("ViewConstructor")
+class OverlayRoot(c: Context, content: View, private val onBack: () -> Unit, private val pad: () -> PinPad?) : FrameLayout(c) {
+    init {
+        setBackgroundColor(BG)
+        @Suppress("DEPRECATION")
+        systemUiVisibility = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        addView(content, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (e.action == KeyEvent.ACTION_UP) onBack()
+            return true
+        }
+        val p = pad()
+        if (p != null && e.action == KeyEvent.ACTION_DOWN && e.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
+            p.press((e.keyCode - KeyEvent.KEYCODE_0).toString())
+            return true
+        }
+        return super.dispatchKeyEvent(e)
     }
 }
