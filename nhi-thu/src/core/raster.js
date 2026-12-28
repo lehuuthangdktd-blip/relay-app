@@ -48,10 +48,14 @@ export function rotateGray(g, w, h, deg) {
   return o;
 }
 
-/** Bề dày nét phổ biến nhất. */
+/** Bề dày nét phổ biến nhất. Một đường dài chỉ được tính tới một mức, nếu không thì trên tờ ít dây, khung bản vẽ nét đậm sẽ quyết định bề dày và nét mảnh bị coi là vết bẩn. */
 export function strokeWidth(b, w, h) {
   const H = new Float64Array(40);
-  const scan = (n, m, at) => { for (let i = 0; i < n; i += 3) { let r = 0; for (let j = 0; j <= m; j++) { if (j < m && at(i, j)) r++; else { if (r && r < 40) H[r]++; r = 0; } } } };
+  const scan = (n, m, at) => {
+    const N = new Uint16Array(((m >> 2) + 1) * 40), cap = 0.04 * n;
+    for (let i = 0; i < n; i += 3) { let r = 0; for (let j = 0; j <= m; j++) { if (j < m && at(i, j)) r++; else { if (r && r < 40) N[(j >> 2) * 40 + r]++; r = 0; } } }
+    N.forEach((v, i) => { H[i % 40] += Math.min(v, cap); });
+  };
   scan(h, w, (y, x) => b[y * w + x]); scan(w, h, (x, y) => b[y * w + x]);
   let best = 1; for (let i = 1; i < 40; i++) if (H[i] > H[best]) best = i;
   // lấy trung bình quanh đỉnh cho mượt
