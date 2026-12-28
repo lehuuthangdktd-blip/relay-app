@@ -19,7 +19,8 @@ const HINT = {
   trip: /^(?:(?:MACH|LENH) )?(?:CAT|TRIP(?:PING)?|OPEN(?:ING)?)\d?\b(?! LO| MACH)/,
   close: /^(?:(?:MACH|LENH) )?(?:DONG|CLOS(?:E|ING))\d?\b(?! HO| CAT| DIEN)/,
 };
-const isRelay = tag => kindByTag(tag) === 'relay' && !NAME.trip.test(base(tag)) && !NAME.close.test(base(tag));
+/** Tên của rơ le trung gian (K1, KA2, ZJ...), không phải cuộn cắt, cuộn đóng. */
+export const isRelay = tag => kindByTag(tag) === 'relay' && !NAME.trip.test(base(tag)) && !NAME.close.test(base(tag));
 
 /** Cuộn này là cuộn cắt ('trip'), cuộn đóng ('close') hay không rõ (''). Trả về { role, score }. */
 export function coilRole(M, e) {

@@ -5,6 +5,17 @@ import { norm, key, sourceOf, looksPin, looksTag, looksWire, wireName, isMeasure
 
 const STRIP = /^[-=+]*(?:X[A-Z]{0,3}|TB[A-Z]?|TD|JX|[A-Z]?UD|[A-Z]?CD|[A-Z]?ID|[A-Z]?QD|[A-Z]?YD|[A-Z]?KD|[A-Z]?ZD|[A-Z]?PD|[A-Z]?BD|XT|TER)\d{0,3}[A-Z]?\d{0,2}$/i;
 
+/** Các nút thuộc nét vẽ tay thao tác: cụm nét rất nhỏ, không chạm phần tử nào, nằm sát đầu một nét đứt. */
+function grips(an, loose, adj, busy) {
+  const { nodes, edges, dashed, u } = an, out = new Set(); if (!dashed?.length) return out;
+  for (const l of loose) {
+    if (out.has(l.n)) continue; const C = [l.n], b = [l.x, l.y, l.x, l.y]; let ok = true;
+    for (let i = 0; i < C.length && ok; i++) { const q = nodes[C[i]]; b[0] = Math.min(b[0], q.x); b[1] = Math.min(b[1], q.y); b[2] = Math.max(b[2], q.x); b[3] = Math.max(b[3], q.y); ok = C.length < 9 && !busy(C[i]) && b[2] - b[0] < 3 * u && b[3] - b[1] < 3 * u; for (const j of adj[C[i]]) { const o = edges[j].a === C[i] ? edges[j].b : edges[j].a; if (!C.includes(o)) C.push(o); } }
+    if (ok && dashed.some(s => [[s.x1, s.y1], [s.x2, s.y2]].some(([x, y]) => distPointBox(x, y, b) < 0.5 * u))) for (const n of C) out.add(n);
+  }
+  return out;
+}
+
 /** Tên chân theo tiêu chuẩn, không bao giờ là tên của tiếp điểm hay cuộn dây. */
 const STD_PIN = /^(?:A[12]|B[12]|X[12]|[LT][1-6]|[UVW][12]?|\d[LT]\d|COM|NO|NC|PE)$/;
 
@@ -42,6 +53,8 @@ export function nameEverything(an) {
   const side = an.texts.some(t => t.c != null) ? 0.9 * u : 0.3 * u;
   const crumb = l => l.bit && loose.some(q => { const al = (l.x - q.x) * q.dx + (l.y - q.y) * q.dy; return !q.bit && Math.abs((l.x - q.x) * -q.dy + (l.y - q.y) * q.dx) < side && al > 0 && al < 2.6 * u; });
   const bits = new Set(loose.filter(crumb)); for (let i = loose.length - 1; i >= 0; i--) if (bits.has(loose[i])) loose.splice(i, 1);
+  // tay bấm, tay xoay của nút ấn và khóa: nét nhỏ đứng riêng ở đầu nét đứt cơ khí, không phải đầu dây, không được nhận tên của nút
+  const grip = grips(an, loose, adj, n => pinNode[n] || hubNode[n]); for (let i = loose.length - 1; i >= 0; i--) if (grip.has(loose[i].n)) loose.splice(i, 1);
   an.loose = loose;
   const lg = new Grid(5 * u);
   loose.forEach((l, i) => lg.insert(i, l.x, l.y, l.x, l.y));

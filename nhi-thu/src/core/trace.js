@@ -118,7 +118,7 @@ function startsOf(M, target) {
  * Dò mạch đến vị trí target.
  * Trả về { feed:[đường...], back:[đường...], note, target } trong đó mỗi đường gồm source, steps, segs, needs, cost.
  */
-export function trace(M, target, { branches = 10 } = {}) {
+export function trace(M, target, { branches = 10, all: every = false } = {}) {
   const S = startsOf(M, target); M.home = M.group[target.p ?? (S?.pins[0] ? M.nodes[S.pins[0].n].p : 0)] ?? -1; // cụm trang đang xét
   if (!S || !S.pins.length) return { feed: [], back: [], reason: 'khong-co-day' };
   const banEl = new Set(S.el && S.el.type !== 'terminal' && S.el.type !== 'pinbox' ? [S.el.id] : []);
@@ -148,7 +148,7 @@ export function trace(M, target, { branches = 10 } = {}) {
   }
   const res = { target, el: S.el, feed: [], back: [] };
   const fp = S.pins[pick.i], bp = S.pins[pick.j];
-  let all = F[pick.i].path ? kShortest(M, fp, F[pick.i], gf, { banEl, side: 'feed', k: branches }) : [];
+  let all = F[pick.i].path ? kShortest(M, fp, F[pick.i], gf, { banEl, side: 'feed', k: branches, every }) : [];
   // đường về không dùng lại phần tử đã đi qua ở đường cấp
   if (F[pick.i].path) {
     const usedEl = new Set([...banEl, ...F[pick.i].path.filter(h => h.e.el !== undefined).map(h => h.e.el)]);
@@ -197,7 +197,7 @@ function beyond(M, r, pin) {
 }
 
 /** Các nhánh song song: thuật toán Yen, bỏ nhánh phải đi qua phụ tải khác. */
-function kShortest(M, pin, full, goalAll, { banEl, side, k }) {
+function kShortest(M, pin, full, goalAll, { banEl, side, k, every }) {
   // qua máy biến áp thì chỉ xét nhánh ở phía thứ cấp, phần sơ cấp giữ nguyên
   const isT = h => h.e.el !== undefined && M.els[h.e.el].type === 'transformer';
   const cut = full.path.findIndex(isT);
@@ -212,6 +212,7 @@ function kShortest(M, pin, full, goalAll, { banEl, side, k }) {
   const seen = new Set([sig(first)]);
   const base = first.cost;
   const t0 = Date.now();
+  let done = false;
   while (A.length < k && Date.now() - t0 < 600) {
     const last = A[A.length - 1];
     for (let i = 0; i < last.path.length; i++) {
@@ -232,12 +233,36 @@ function kShortest(M, pin, full, goalAll, { banEl, side, k }) {
       if (new Set(els).size < els.length) continue; // đi lại cùng một phần tử hai lần là vô nghĩa
       if (!seen.has(s)) { seen.add(s); cand.push(c); }
     }
-    if (!cand.length) break;
     cand.sort((a, b) => a.cost - b.cost);
-    if (cand[0].cost > base + 30) break;
+    if (!cand.length || cand[0].cost > base + 30) { done = true; break; }
     A.push(cand.shift());
   }
+  if (every && !done) cover(M, pin, A, goal, { banEl, side, most: base + 30 });
   return dropDetours(M, A).map(r => ({ ...r, path: [...r.path, ...tail], end: full.end, cost: r.cost + full.cost - base }));
+}
+/**
+ * Nhiều cụm song song mắc nối tiếp thì số tổ hợp nhánh rất lớn, không liệt kê hết được (6 cụm, mỗi cụm 3 nhánh đã là 729 đường).
+ * Hàm này bổ sung cho mỗi phần tử chưa có mặt một đường đi qua nó, để không thiết bị nào trên mạch bị bỏ sót.
+ */
+function cover(M, pin, A, goal, { banEl, side, most }) {
+  const G = netGraph(M), ban = banFor(M, side, new Set([pin.net])), end = n => n !== pin.net && goal(n) !== null && !!goal.stop?.(n), t0 = Date.now();
+  const plain = e => !e.guess && (e.el === undefined || !banEl.has(e.el) && !isLoad(M.els[e.el]) && M.els[e.el].type !== 'transformer') && !(e.link?.g !== undefined && M.home >= 0 && e.link.g !== M.home) && !ban(e.to);
+  const Z = new Set([pin.net]), Q = [pin.net]; while (Q.length) { const n = Q.pop(); if (!end(n)) for (const e of G[n]) if (plain(e) && !Z.has(e.to)) { Z.add(e.to); Q.push(e.to); } }
+  // cành cụt không nằm trên đường nào từ nguồn đến vị trí: tỉa dần từ ngọn
+  const deg = new Map([...Z].map(n => [n, G[n].filter(e => plain(e) && Z.has(e.to)).length])), cut = [...Z].filter(n => deg.get(n) < 2 && n !== pin.net && goal(n) === null);
+  while (cut.length) { const n = cut.pop(); if (!Z.delete(n)) continue; for (const e of G[n]) if (Z.has(e.to) && plain(e)) { deg.set(e.to, deg.get(e.to) - 1); if (deg.get(e.to) < 2 && e.to !== pin.net && goal(e.to) === null) cut.push(e.to); } }
+  const id = e => e.el + ':' + (e.li ?? ''), have = new Set(A.flatMap(r => r.path.filter(h => h.e.el !== undefined).map(h => id(h.e)))), sum = l => l.reduce((s, h) => s + h.e.cost, 0);
+  const part = (net, n, goal, nets, els) => shortest(M, [{ net, n }], goal, { banEl: new Set([...banEl, ...els]), banNet: x => nets.has(x) || !Z.has(x) || ban(x), side, maxCost: most }).path;
+  const elsOf = l => l.filter(h => h.e.el !== undefined).map(h => h.e.el), netsOf = l => l.flatMap(h => [h.from, h.to]);
+  for (const a of Z) for (const e of G[a]) {
+    if (e.el === undefined || !Z.has(e.to) || !plain(e) || have.has(id(e)) || end(a) || Date.now() - t0 > 1500) continue;
+    const b = e.to, to = Object.assign(n => (n === a ? 0 : null), { stop: n => n === a || end(n) }); let up, down;
+    // hai nửa đường không được đụng nhau: tìm nửa này trước, không được thì tìm nửa kia trước
+    down = part(pin.net, pin.n, to, new Set([b]), [e.el]); up = down && part(b, e.nb, goal, new Set([pin.net, a, ...netsOf(down)]), [e.el, ...elsOf(down)]);
+    if (!up) { up = part(b, e.nb, goal, new Set([pin.net, a]), [e.el]); down = up && part(pin.net, pin.n, to, new Set([b, ...netsOf(up)]), [e.el, ...elsOf(up)]); }
+    if (!up || !down) continue; const path = [...down, { from: a, to: b, e }, ...up], cost = sum(path); if (cost > most) continue;
+    A.push({ path, start: A[0].start, end: path.at(-1).to, cost }); for (const h of path) if (h.e.el !== undefined) have.add(id(h.e));
+  }
 }
 const sameRoot = (p, root) => root.every((h, i) => p[i] && p[i].from === h.from && p[i].to === h.to && p[i].e.el === h.e.el);
 

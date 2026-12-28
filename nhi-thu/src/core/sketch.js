@@ -5,10 +5,16 @@ import { sheetName, missText } from './trace.js';
 import { key, sourceOf } from './labels.js';
 
 /** Chiều cao ô và nửa chiều cao ký hiệu, theo kiểu ký hiệu. */
-const CELL = { term: 8.8, contact: 15, mcb: 15, limit: 15, button: 15, switch: 15, fuse: 15, link: 14, coil: 17, lamp: 15.5, motor: 16.5, device: 19, trafo: 19, symbol: 14, jump: 15 };
+const CELL = { term: 8.8, contact: 15, mcb: 15, limit: 15, button: 15, switch: 15, fuse: 15, link: 14, coil: 17, lamp: 17, motor: 18, device: 21, trafo: 21, symbol: 16, jump: 15 };
 const HALF = { term: 0.9, contact: 5, mcb: 5, limit: 5, button: 5, switch: 5, fuse: 4, link: 3.4, coil: 3, lamp: 4, motor: 5, device: 6, trafo: 5.4, symbol: 3, jump: 5 };
-const cell = q => CELL[q.style] + (q.zone && HALF[q.style] >= 4 ? 2.6 : 0); // có khung nét đứt bao quanh thì chừa thêm chỗ
-const LEAD = 2.6, GAP = 5, TEXT = 7.4; // dây chừa ở hai đầu cột, khoảng hở giữa hai cột, khoảng từ dây tới khối chữ bên trái
+const cell = q => Math.max(CELL[q.style] + (q.zone && HALF[q.style] >= 4 ? 2.6 : 0), q.tall + 1.8); // có khung nét đứt bao quanh thì chừa thêm chỗ, nhiều dòng chữ thì ô cao thêm
+const tallOf = l => l.reduce((h, t) => h + t.h, 0) + 1.3 * (l.length - 1);
+/** Ký hiệu có số chân ghi bên ngoài, phía trên và phía dưới: số dây phải tránh chỗ này. */
+const OUT = new Set(['coil', 'device', 'symbol', 'trafo', 'lamp', 'motor']), pinRoom = (q, j) => (OUT.has(q.style) && pinsOf(q)[j] ? 2.7 : 0);
+const LEAD = 2.6, GAP = 5; // dây chừa ở hai đầu cột, khoảng hở giữa hai cột
+/** Khoảng từ dây tới khối chữ bên trái: chữ đứng sát ký hiệu của nó để không lẫn với số dây. */
+const SIDE = { term: 2.4, contact: 4.4, mcb: 4.4, limit: 4.8, button: 5.6, switch: 5.6, fuse: 3.2, link: 2.6, coil: 6.4, lamp: 5.4, motor: 6.4, device: 6.4, trafo: 4.8, symbol: 5.4, jump: 2.6 };
+const sideOf = q => Math.max(SIDE[q.style] + (q.zone && q.style !== 'term' && q.style !== 'coil' && SIDE[q.style] < 5.4 ? 1 : 0), q.contact === 'NC' ? 2.3 + Math.max(...pinsOf(q).map(s => textWidth(s, 1.8))) : 0); // tiếp điểm thường đóng ghi số chân ở bên trái
 const NAVY = 'mute';
 
 /** "tờ 1, ô B5"; bản vẽ chia nhóm thì ghi như địa chỉ trên bản vẽ: "=E02/25.6". */
@@ -45,11 +51,13 @@ function arrange(G) {
   for (const p of bars.filter(p => !p.in.length).sort((a, b) => (a.out[0]?.order ?? 1e9) - (b.out[0]?.order ?? 1e9))) if (!seen.has(p)) go(p, null);
   for (const c of chains) if (!strands.some(s => s.chains.includes(c))) strands.push({ id: strands.length, chains: [c] });
   let cols = strands.map(s => [s]);
-  const meet = (s, t) => s.chains.some(a => t.chains.some(b => a.from.y < b.to.y + 12 && b.from.y < a.to.y + 12));
+  // đầu nguồn và cuối mạch còn có nhãn lớn nhô ra ngoài cột, phải tính cả chỗ của nhãn
+  const tip = p => p.src.length || p.lost ? 13 : 0, head = c => c.from.y - (c.from.in.length ? 0 : tip(c.from)), foot = c => c.to.y + (c.to.out.length ? 0 : tip(c.to));
+  const meet = (s, t) => s.chains.some(a => t.chains.some(b => a.from.y < b.to.y + 12 && b.from.y < a.to.y + 12 || head(a) < foot(b) && head(b) < foot(a)));
   const price = l => {
     l.forEach((k, i) => k.forEach(s => (s.col = i))); for (const s of strands) for (const c of s.chains) c.col = s.col;
     let v = 8 * l.length + (l[0].includes(strands[0]) ? 0 : 60);
-    for (const p of bars) { const x = [...p.in, ...p.out].map(c => c.col), a = Math.min(...x), b = Math.max(...x); v += b - a; for (const c of chains) if (c.col > a && c.col < b && c.from.y < p.y - 0.1 && c.to.y > p.y + 0.1) v += 1000; }
+    for (const p of bars) { const x = [...p.in, ...p.out].map(c => c.col), a = Math.min(...x), b = Math.max(...x); v += b - a; for (const c of chains) if (c.col > a && c.col < b && head(c) < p.y - 0.1 && foot(c) > p.y + 0.1) v += 1000; }
     l.flat().forEach((s, i, z) => { for (let j = 0; j < i; j++) if (z[j].id > s.id) v += 0.05; }); return v;
   };
   let best = price(cols);
@@ -94,8 +102,8 @@ function symbol(I, q, x, y) {
     case 'contact': blade(); break;
     case 'mcb': blade(); I.line(x - 0.9, y - 3.9, x + 0.9, y - 2.1, k); I.line(x - 0.9, y - 2.1, x + 0.9, y - 3.9, k); break;
     case 'limit': { blade(); const s = nc ? 1 : -1, d = nc ? 2 / 6.6 : 2.5 / 5.7, p = t => [x + s * t * d, y + 3 - t]; const [a, b] = [p(1.6), p(3.8)]; I.poly([a, [(a[0] + b[0]) / 2 - 2.1, (a[1] + b[1]) / 2 - 0.9], b], { ...k, open: true }); break; }
-    case 'button': blade(); I.line(mid, my, x - 5.2, my, { ...k, dash: true }); I.poly([[x - 4.4, my - 1.5], [x - 5.4, my - 1.5], [x - 5.4, my + 1.5], [x - 4.4, my + 1.5]], { ...k, open: true }); break;
-    case 'switch': blade(); I.line(mid, my, x - 5.2, my, { ...k, dash: true }); I.poly([[x - 6.2, my - 1.5], [x - 5.3, my - 1.5], [x - 5.3, my + 1.5], [x - 4.4, my + 1.5]], { ...k, open: true }); break;
+    case 'button': blade(); I.line(mid, my, x - 4.4, my, { ...k, dash: true }); I.poly([[x - 3.5, my - 1.4], [x - 4.4, my - 1.4], [x - 4.4, my + 1.4], [x - 3.5, my + 1.4]], { ...k, open: true }); break;
+    case 'switch': blade(); I.line(mid, my, x - 4, my, { ...k, dash: true }); I.poly([[x - 4.8, my - 1.4], [x - 4, my - 1.4], [x - 4, my + 1.4], [x - 3.2, my + 1.4]], { ...k, open: true }); break;
     case 'fuse': I.rect(x - 1.5, y - 4, x + 1.5, y + 4, k); if (!q.plain) I.line(x, y - 4, x, y + 4, k); break;
     case 'link': I.circle(x, y - 2.5, 0.9, k); I.circle(x, y + 2.5, 0.9, k); I.line(x, y - 1.6, x, y + 1.6, { ...k, lw: 0.7 }); break;
     case 'coil': I.rect(x - 5, y - 3, x + 5, y + 3, { ...k, lw: q.goal === 'main' ? 0.7 : 0.35 }); break;
@@ -129,26 +137,33 @@ const wiresOf = (p, skip) => p.wires.filter(s => !skip.has(key(s)) || !sourceOf(
 
 /** Vẽ phần mạch, gốc tọa độ ở góc trên bên trái. Trả về bút vẽ, bề rộng, bề cao, vùng chạm và danh sách phần tử theo cột. */
 function circuit(M, G, wide = 0) {
+  for (const q of G.parts) q.tall = tallOf(lines(M, q, q.coil || q.goal ? 'x' : ''));
   const A = arrange(G), I = new Ink(), hot = [], n = A.cols, all = A.chains.flatMap(c => c.list.map(q => ((q.col = c.col), q))), L = new Array(n).fill(16), R = new Array(n).fill(6), skip = new Set(G.points.flatMap(p => p.src.map(s => key(s.s || ''))));
   for (const c of A.chains) c.list.forEach((q, i) => {
-    q.txt = lines(M, q, crossRef(M, q, all)); L[c.col] = Math.max(L[c.col], TEXT + Math.max(0, ...q.txt.map(t => textWidth(t.s, t.h, t.b)))); R[c.col] = Math.max(R[c.col], 2 + Math.max(...pinsOf(q).map(p => textWidth(p, 1.8))), q.style === 'coil' ? 6.5 : 0, q.zone ? 8 : 0);
+    q.txt = lines(M, q, crossRef(M, q, all)); L[c.col] = Math.max(L[c.col], sideOf(q) + Math.max(0, ...q.txt.map(t => textWidth(t.s, t.h, t.b)))); R[c.col] = Math.max(R[c.col], 2 + Math.max(...pinsOf(q).map(p => textWidth(p, 1.8))), q.style === 'coil' ? 6.5 : 0, q.zone ? 8 : 0);
     if (i) R[c.col] = Math.max(R[c.col], 1.6 + textWidth(wiresOf(q.a, skip), 2, true));
   });
   for (const p of A.bars) { // đầu nguồn và cuối mạch: nhãn lớn, tính trước bề rộng để không đè lên cột bên cạnh
-    const up = !p.in.length, down = !p.out.length; if (!p.src.length && !(p.lost && (p.lost === 'feed' ? up : down)) || !up && !down && !p.src.length) continue;
-    const src = p.src.find(s => s.side === (down ? 'back' : 'feed')) || p.src[0], ref = src?.kind === 'ref' && M.refs[src.ref], col = (down ? p.in : p.out)[0].col;
-    p.tip = { down, src, ref, col, text: src ? wrap(src.s || (down ? 'cực âm' : 'nguồn'), 3, 40, true) : ['chưa lần ra ' + (p.lost === 'feed' ? 'nguồn' : 'đường về')], say: ref ? wrap(missText(M, ref), 1.9, 40) : src?.kind === 'el' ? ['lấy điện từ thiết bị này'] : [], at: src && src.p !== undefined ? placeName(M, src) : '' };
-    const t = p.tip, h = src ? 3 : 2.1; L[col] = Math.max(L[col], 5 + textWidth(t.at, 1.9)); R[col] = Math.max(R[col], ...t.text.map(v => textWidth(v, h, true) - 2), ...t.say.map(v => 6 + textWidth(v, 1.9)));
+    const up = !p.in.length, down = !p.out.length, side = !up && !down; if (!p.src.length && (side || p.lost !== (up ? 'feed' : 'back'))) continue;
+    const src = p.src.find(s => s.side === (down ? 'back' : 'feed')) || p.src[0], ref = src?.kind === 'ref' && M.refs[src.ref], col = side ? Math.min(...[...p.in, ...p.out].map(c => c.col)) : (down ? p.in : p.out)[0].col;
+    p.tip = { down, side, src, ref, col, text: src ? wrap(src.s || (down ? 'cực âm' : 'nguồn'), 3, 40, true) : ['chưa lần ra ' + (p.lost === 'feed' ? 'nguồn' : 'đường về')], say: ref ? wrap(missText(M, ref), 1.9, 40) : src?.kind === 'el' ? ['lấy điện từ thiết bị này'] : [], at: src && src.p !== undefined ? placeName(M, src) : '' };
+    const t = p.tip, h = src ? 3 : 2.1; if (side) { L[col] = Math.max(L[col], 8 + Math.max(...t.text.map(v => textWidth(v, h, true)), textWidth([...t.say, t.at].filter(Boolean).join(', '), 1.9))); continue; } // nguồn nằm giữa mạch: nhãn ghi bên trái
+    L[col] = Math.max(L[col], 5 + textWidth(t.at, 1.9)); R[col] = Math.max(R[col], ...t.text.map(v => textWidth(v, h, true) - 2), ...t.say.map(v => 6 + textWidth(v, 1.9)));
   }
   const xs = []; let w = 0; for (let i = 0; i < n; i++) { xs.push(w + L[i]); w += L[i] + R[i] + (i < n - 1 ? GAP + wide : 0); }
-  const top = 21, X = c => xs[c.col], Y = v => v + top; let low = 0;
+  const top = 21, X = c => xs[c.col], Y = v => v + top, later = []; let low = 0;
   for (const p of A.bars) {
     const l = [...p.in, ...p.out], x = l.map(X), a = Math.min(...x), b = Math.max(...x), y = Y(p.y), c = colorOf(p); low = Math.max(low, y);
     if (b > a) { I.line(a, y, b, y, { lw: 0.5, c }); const s = wiresOf(p, skip); if (s) I.text(s, a + 2, y - 1.2, { h: 2.1, b: true, c }); }
     for (const v of new Set(x)) if (l.filter(z => X(z) === v).length + (v > a) + (v < b) >= 3) I.circle(v, y, 0.8, { fill: true, c });
-    p.marks.forEach((q, i) => { const v = a + (p.goal ? 42 : 16) + 18 * i; if (b > a && v < b - 8) { I.circle(v, y, 0.9); I.text(nameOf(q), v, y + 4.4, { h: 1.9, a: 'm' }); hot.push({ box: [v - 5, y - 3, v + 5, y + 5], q }); } });
+    if (b > a) for (const q of p.marks) later.push({ q, a, b, y });
     if (p.goal) { I.circle(a, y, 1.6, { lw: 0.6 }); I.text('vị trí cần xem', a + 3, y + 3.4, { h: 1.9, b: true }); }
     if (!p.tip) continue;
+    if (p.tip.side) {
+      const { src, ref, text, say, at } = p.tip, x0 = a - 6, k = ref ? 'warn' : c; I.line(a, y, x0, y, { lw: 0.5, c }); I.line(x0, y - 3, x0, y + 3, { lw: 0.9, c: k }); let v = y - (4.2 * text.length + 1.9) / 2;
+      for (const s of text) { v += 3; I.text(s, x0 - 1.4, v, { h: 3, b: true, a: 'r', c: ref ? 'warnt' : c }); v += 1.2; } v += 1.9; I.text([...say, at].filter(Boolean).join(', '), x0 - 1.4, v, { h: 1.9, a: 'r', c: ref ? 'warnt' : NAVY });
+      if (src.p !== undefined) hot.push({ box: [x0 - 18, y - 4, a - 1, Math.max(v, y + 4)], at: src, s: text.join(' ') }); continue;
+    }
     const { down, src, ref, text, say, at } = p.tip, d = down ? 1 : -1, x0 = xs[p.tip.col], y1 = y + d * 5, odd = !src || ref, h = src ? 3 : 2.1;
     I.line(x0, y, x0, y1, { lw: 0.5, c }); I.line(x0 - 3, y1, x0 + 3, y1, { lw: 0.9, c: odd ? 'warn' : c });
     text.forEach((v, i) => I.text(v, x0 - 3, down ? y1 + 1.6 + (h + 1.2) * (i + 1) - 1.2 : y1 - 1.8 - (h + 1.2) * (text.length - 1 - i), { h, b: true, c: odd ? 'warnt' : c }));
@@ -159,19 +174,25 @@ function circuit(M, G, wide = 0) {
     const x = X(c); let y = Y(c.from.y);
     c.list.forEach((q, i) => {
       const v = Y(c.ys[i]), r = HALF[q.style], p = q.a, col = colorOf(p); I.line(x, y, x, v - r, { lw: 0.5, c: col });
-      const s = i && wiresOf(p, skip); if (s) I.text(s, x + 1.6, (y + v - r) / 2 + 1, { h: 2, b: true, c: col });
+      const s = i && wiresOf(p, skip); if (s) I.text(s, x + 1.6, (y + pinRoom(c.list[i - 1], 1) + v - r - pinRoom(q, 0)) / 2 + 1, { h: 2, b: true, c: col });
       if (!i && p.in.length + p.out.length < 3 && !p.src.length) { const z = wiresOf(p, skip); if (z) I.text(z, x + 1.6, y + 3, { h: 2, b: true, c: col }); }
       symbol(I, q, x, v); q.x = x; q.y = v; y = v + r;
-      const P = pinsOf(q), side = q.contact === 'NC' ? -1 : 1, al = side < 0 ? 'r' : 'l', o = q.style === 'coil' || q.style === 'device' ? [v - r - 0.7, v + r + 2.4] : q.style === 'lamp' || q.style === 'motor' ? [v - r - 0.3, v + r + 2] : [v - r + 1.7, v + r + 0.2];
+      const P = pinsOf(q), side = q.contact === 'NC' ? -1 : 1, al = side < 0 ? 'r' : 'l', o = q.style === 'lamp' || q.style === 'motor' ? [v - r - 0.3, v + r + 2] : OUT.has(q.style) ? [v - r - 0.7, v + r + 2.4] : [v - r + 1.7, v + r + 0.2];
       P.forEach((t, j) => t && I.text(t, x + side * (q.style === 'mcb' && !j ? 1.9 : q.style === 'fuse' ? 2.1 : 1.3), o[j], { h: 1.8, a: al }));
-      const T = q.txt, H = T.reduce((h, t) => h + t.h, 0) + 1.3 * (T.length - 1); let yy = v - H / 2; for (const t of T) { yy += t.h; I.text(t.s, x - TEXT, yy, { h: t.h, b: t.b, a: 'r', c: t.c }); yy += 1.3; }
-      hot.push({ box: [x - Math.max(TEXT + 2, ...T.map(t => TEXT + textWidth(t.s, t.h, t.b))), v - Math.max(r, H / 2) - 0.6, x + 7, v + Math.max(r, H / 2) + 0.6], q });
+      const off = sideOf(q), T = q.txt, H = tallOf(T); let yy = v - H / 2; for (const t of T) { yy += t.h; I.text(t.s, x - off, yy, { h: t.h, b: t.b, a: 'r', c: t.c }); yy += 1.3; }
+      hot.push({ box: [x - Math.max(off + 2, ...T.map(t => off + textWidth(t.s, t.h, t.b))), v - Math.max(r, H / 2) - 0.6, x + 7, v + Math.max(r, H / 2) + 0.6], mid: [x, v], q });
     });
     I.line(x, y, x, Y(c.to.y), { lw: 0.5, c: colorOf(c.to) });
   }
+  // cực nằm trên thanh ngang, mạch chỉ đi ngang qua: đặt vào khoảng trống giữa các cột, không còn chỗ thì ghi ở phần ghi chú
+  const lost = []; for (const { q, a, b, y } of later) {
+    const s = nameOf(q) || q.name, w = Math.max(2, textWidth(s, 1.9) / 2) + 0.8, box = v => [v - w, y - 2, v + w, y + 5.4], free = z => !xs.some(x => x > z[0] - 1.5 && x < z[2] + 1.5) && !I.texts.some(t => t.x < z[2] && t.x + t.w > z[0] && t.y - t.h < z[3] && t.y + 0.4 > z[1]) && !hot.some(h => h.dot && h.box[0] < z[2] && h.box[2] > z[0] && h.box[1] < z[3] && h.box[3] > z[1]);
+    let v = a + 8 + w; while (v < b - w - 3 && !free(box(v))) v += 1; if (v >= b - w - 3) { lost.push(s); continue; }
+    I.circle(v, y, 0.9); I.text(s, v, y + 4.4, { h: 1.9, a: 'm' }); hot.push({ box: box(v), mid: [v, y], q, dot: true });
+  }
   if (n > 1) xs.forEach((x, i) => { I.circle(x, 3.2, 3, { lw: 0.25, c: NAVY }); I.text(String(i + 1), x, 4.3, { h: 2.3, a: 'm', b: true, c: NAVY }); });
   const list = Array.from({ length: n }, (_, i) => A.chains.filter(c => c.col === i).sort((a, b) => a.from.y - b.from.y).flatMap(c => c.list));
-  return { I, w, h: low + 2, hot, list, n };
+  return { I, w, h: low + 2, hot, list, n, lost };
 }
 
 // ---------------------------------------------------------------- bảng, ghi chú, khung tên
@@ -194,11 +215,15 @@ function drawTable(I, T, rows, x, y, hot, k) {
   X.forEach((v, i) => (i === 0 || i === n || T.w[i - 1]) && I.line(v, y, v, end, { lw: i === 0 || i === n ? 0.3 : 0.12, frame: true }));
 }
 /** Những điều người đọc phải biết trước khi dùng tờ này. */
-function remarks(M, G) {
-  const N = ['Trích tự động từ bản vẽ, chưa đối chiếu thực tế. Phải đối chiếu tại tủ và đo kiểm tra không còn điện trước khi thao tác.'];
+function remarks(M, G, lost = []) {
+  const N = ['Trích tự động, chưa đối chiếu thực tế. Trước khi thao tác phải đối chiếu tại tủ, đo kiểm tra không còn điện.'];
   const rail = G.more.filter(m => m.rail && m.wire).map(m => m.wire), few = G.more.filter(m => !m.rail && m.wire);
   for (const m of few) N.push(`Dây ${m.wire} còn đấu tới ${m.list.slice(0, 6).map(z => z.s).join(', ')}${m.list.length > 6 ? ` và ${m.list.length - 6} chỗ khác` : ''}, không vẽ ở đây.`);
   if (rail.length) N.push(`Dây ${rail.join(', ')} còn cấp cho các mạch khác, không vẽ ở đây.`);
+  if (lost.length) N.push(`Cực ${lost.join(', ')} nằm trên các thanh dây chung.`);
+  const by = f => { const m = new Map(); for (const q of G.parts) { const v = f(q); if (v) m.set(q.tag, v); } return [...m]; };
+  for (const [tag, z] of by(q => q.far)) N.push(`${tag}: có cuộn cùng tên ở ${placeName(M, z)}, chưa chắc cùng một rơ le nên không vẽ.`);
+  const alone = by(q => q.alone).map(([tag]) => tag); if (alone.length) N.push(`Không thấy cuộn của ${alone.join(', ')} trong bản vẽ đã mở.`);
   const soft = [...G.parts, ...G.marks].filter(q => q.soft || q.guess).length; if (soft) N.push(`${soft} chỗ màu vàng là suy luận, bản vẽ gốc không thể hiện rõ.`);
   N.push('Dây đỏ: phía nguồn cấp. Dây xanh: phía đường về. Tiếp điểm vẽ theo trạng thái trên bản vẽ gốc.'); return N;
 }
@@ -209,7 +234,7 @@ const SIZES = [['A3', 420, 297], ['A2', 594, 420], ['A1', 841, 594], ['A0', 1189
  * Trả về trang thô { w, h, paths, texts, size, hot } với hot là các vùng chạm: { box, q } hoặc { box, at }.
  */
 export function sketch(M, G, o = {}) {
-  let C = circuit(M, G); const T = table(M, C), N = remarks(M, G), total = T.rows.length, side = 8;
+  let C = circuit(M, G); const T = table(M, C), N = remarks(M, G, C.lost), total = T.rows.length, side = 8;
   const say = (W, k = 1) => N.flatMap((s, i) => wrap(`${i + 1}. ${s}`, H1 * k, W, !i).map(t => ({ s: t, b: !i }))), noteH = (W, k = 1) => (6 + say(W, k).length * 3.4) * k;
   const wideOf = (n, k = 1) => (n * T.W + (n - 1) * 4) * k; let P = null;
   for (const [name, w, h] of SIZES) {
@@ -224,10 +249,10 @@ export function sketch(M, G, o = {}) {
   const zoom = k => { const [W, H] = room(k); return Math.min(1.35, W / C.w, H / C.h); }; let tk = 1;
   for (const k of [1.25, 1.2, 1.15, 1.1, 1.05]) if ((P.right ? (ROW * (P.per + 1) + 4) * k + noteH(T.W * k, k) <= P.H : P.W - wideOf(P.n, k) - 4 >= 90 * k) && zoom(k) >= Math.min(1.2, zoom(1))) { tk = k; break; }
   const ck = zoom(tk), free = room(tk)[0] / ck - C.w; if (C.n > 1 && free > 6) C = circuit(M, G, Math.min(10, free / (C.n - 1)));
-  const I = new Ink(), hot = [], ox = M0 + 4, oy = M0 + 4, { w, h } = P, at = ([x, y]) => [x * ck + ox, y * ck + oy];
+  const slack = P.right ? room(tk)[0] - C.w * ck : 0, I = new Ink(), hot = [], ox = M0 + 4 + Math.max(0, slack / 2 - 4), left = M0 + 4, oy = M0 + 4, { w, h } = P, at = ([x, y]) => [x * ck + ox, y * ck + oy];
   for (const p of C.I.paths) I.paths.push({ ...p, lw: p.lw * Math.min(ck, 1.15), pts: p.pts.map(at), ...(p.circle && { circle: [...at(p.circle), p.circle[2] * ck] }) });
-  for (const t of C.I.texts) { const [x, y] = at([t.x, t.y]); I.texts.push({ ...t, x, y, ax: at([t.ax, 0])[0], w: t.w * ck, h: t.h * ck }); } for (const z of C.hot) hot.push({ ...z, box: [...at(z.box), ...at(z.box.slice(2))] });
-  const tw = wideOf(P.n, tk), tx = P.right ? w - M0 - 4 - tw : ox, ty = P.right ? oy : h - M0 - FOOT - 4 - ROW * tk * (P.per + 1);
+  for (const t of C.I.texts) { const [x, y] = at([t.x, t.y]); I.texts.push({ ...t, x, y, ax: at([t.ax, 0])[0], w: t.w * ck, h: t.h * ck }); } for (const z of C.hot) hot.push({ ...z, box: [...at(z.box), ...at(z.box.slice(2))], ...(z.mid && { mid: at(z.mid) }) });
+  const tw = wideOf(P.n, tk), tx = P.right ? w - M0 - 4 - tw : left, ty = P.right ? oy : h - M0 - FOOT - 4 - ROW * tk * (P.per + 1);
   for (let i = 0; i < P.n; i++) { const l = T.rows.slice(i * P.per, (i + 1) * P.per); if (l.length) drawTable(I, T, l, tx + i * (T.W + 4) * tk, ty, hot, tk); }
   const nw = P.right ? tw : w - M0 - 4 - (tx + tw + 4), nx = P.right ? tx : tx + tw + 4; let ny = P.right ? h - M0 - FOOT - 4 - noteH(nw, tk) + 6 * tk : ty + 3 * tk;
   I.text('Ghi chú', nx, ny, { h: 2.2 * tk, b: true }); for (const t of say(nw, tk)) I.text(t.s, nx, (ny += 3.4 * tk), { h: H1 * tk, b: t.b });

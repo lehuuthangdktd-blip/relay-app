@@ -3,7 +3,7 @@
 import { trace, condition, doubt, jumpText, sameWire } from './trace.js';
 import { isLoad, describe } from './model.js';
 import { key, wireName } from './labels.js';
-import { roleOf, driverOf, coilRole } from './roles.js';
+import { roleOf, driverOf, coilRole, isRelay } from './roles.js';
 import { gridOf } from './naming.js';
 
 class Sets { // gộp các khóa dạng chữ thành từng nhóm
@@ -21,11 +21,11 @@ const downward = (path, flip) => (flip ? [...path.steps].reverse().map(s => (s.k
  */
 export function extract(M, hit, { drives = true, branches = 40, most = 8 } = {}) {
   const circuits = [], had = new Set(), maybe = [];
-  const add = (hit, by) => { const R = trace(M, hit, { branches }); if (!R.feed.length && !R.back.length) return R; circuits.push({ hit, R, by }); if (R.el) had.add(R.el.id); return R; };
+  const add = (hit, by) => { const R = trace(M, hit, { branches, all: true }); if (!R.feed.length && !R.back.length) return R; circuits.push({ hit, R, by }); if (R.el) had.add(R.el.id); return R; };
   const first = add(hit, null); if (!circuits.length) return { reason: first.reason || 'khong-co-day' };
   // rơ le nào kéo các tiếp điểm trên đường mạch, và cái gì cấp điện cho cuộn của nó
   for (let i = 0; i < circuits.length; i++) for (const r of [...circuits[i].R.feed, ...circuits[i].R.back]) for (const s of r.steps) {
-    if (s.kind !== 'el') continue; const d = driverOf(M, M.els[s.el]); if (!d || d.far || had.has(d.el.id)) continue;
+    if (s.kind !== 'el' && !(s.kind === 'target' && s.el != null)) continue; const d = driverOf(M, M.els[s.el]); if (!d || d.far || had.has(d.el.id)) continue;
     had.add(d.el.id); maybe.push(d.el); if (!drives || circuits.length > most) continue;
     const b = d.el.box; add({ kind: 'el', el: d.el.id, p: d.el.p, x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 }, s.el);
   }
@@ -52,7 +52,7 @@ export function extract(M, hit, { drives = true, branches = 40, most = 8 } = {})
   const seen = (q, s) => { if (!q.places.some(z => z.p === s.p && z.at === s.at)) q.places.push(at(s)); };
 
   for (const w of walks) {
-    const c = circuits[w.c], R = c.R; let run = { keys: [], wires: [], soft: false }, prev = null;
+    const c = circuits[w.c], R = c.R; let run = { keys: [], wires: [], soft: false }, prev = null, ended = false;
     const close = q => { // kết thúc một đoạn dây khi gặp phần tử q, hoặc đầu mút
       if (prev?.out !== undefined && !bar.has(prev.out)) run.keys.push(nk(prev.out)); if (q?.in !== undefined && !bar.has(q.in)) run.keys.push(nk(q.in));
       if (!run.keys.length) run.keys.push('v' + [prev?.key || 'dau' + w.c + w.side, q?.key || 'cuoi' + w.c + w.side].sort().join('|')); // hai phần tử chạm nhau, không có dây ở giữa
@@ -73,7 +73,7 @@ export function extract(M, hit, { drives = true, branches = 40, most = 8 } = {})
         const e = M.els[s.el], goal = s.kind === 'target', what = s.what || describe(e), pole = s.kind === 'term' || goal && bar.has(s.n), elKey = (els, a, b) => 'e' + els.join('+') + ':' + [a, b].sort((x, y) => x - y).join('-');
         const goalKey = goal && !pole && elKey([s.el], R.feedPin?.n ?? s.n, R.back.length ? R.backPin.n : -1);
         if (goal && (w.flip ? R.feed.length > 0 : w.b > 0) && !pole) { // đường về bắt đầu, hoặc các nhánh sau kết thúc, ngay tại vị trí đã có trên sơ đồ
-          const q = parts.get(goalKey); if (w.flip) prev = { key: goalKey, out: s.n, part: { on: [{}] } }; else { const k = close({ key: goalKey, in: s.n }); P.union(q.on[0].a, k); } return;
+          const q = parts.get(goalKey); if (w.flip) prev = { key: goalKey, out: s.n, part: { on: [{}] } }; else { const k = close({ key: goalKey, in: s.n }); P.union(q.on[0].a, k); ended = true; } return;
         }
         const k = pole ? T(s.el) : goal ? goalKey : elKey(s.els || [s.el], s.n1, s.n2);
         const q = partOf(k, () => { const r = roleOf(M, e, what); return { style: r.style, name: r.name, plain: r.plain, tag: s.s && s.s !== what ? s.s : '', zone: e.zone || '', els: [...(s.els || [s.el])], pins: goal ? [R.feedPin?.name || '', R.backPin && R.backPin !== R.feedPin ? R.backPin.name || '' : ''] : [s.pinIn || '', s.pinOut || ''], contact: s.contact || '', what, guess: !!s.guess, need: condition(s), load: isLoad(e) }; });
@@ -85,7 +85,7 @@ export function extract(M, hit, { drives = true, branches = 40, most = 8 } = {})
         } else place(q, k, s.n1, s.n2, s);
       } else if (s.kind === 'target') (run.notes ||= []).push({ goal: true, s: s.s, ...at(s) });
     });
-    close(null);
+    if (!ended) close(null);
   }
   return finish(M, circuits, maybe, parts, info, P, T);
 }
@@ -110,20 +110,26 @@ function finish(M, circuits, maybe, parts, info, P, T) {
   }
   for (const c of circuits) c.name = c.R.el ? [c.R.el.full || c.R.el.tag].filter(Boolean)[0] || describe(c.R.el) : c.hit.label || '';
   const role = circuits[0].R.el ? coilRole(M, circuits[0].R.el).role : '';
-  const G = { points: [...pts.values()], parts: out, circuits, role, drives: maybe, marks: out.length ? [...pts.values()].flatMap(o => o.marks) : [] };
-  for (const q of G.parts) if (q.style !== 'term' && q.els.length) { const d = driverOf(M, M.els[q.els[0]]), b = d && !d.far && d.el.box; if (b) q.coil = { el: d.el.id, p: d.el.p, at: gridOf(M.pages[d.el.p].grid, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2) }; } // cuộn kéo tiếp điểm này
+  if (!out.length) return { reason: 'tai-nguon' }; // vị trí nằm ngay trên dây nguồn, không có thiết bị nào ở giữa để vẽ
+  const G = { points: [...pts.values()], parts: out, circuits, role, drives: maybe, marks: [...pts.values()].flatMap(o => o.marks) };
+  // cuộn kéo tiếp điểm này; far: cuộn cùng tên chỉ có ở nhóm bản vẽ khác; alone: rơ le trung gian mà không thấy cuộn ở tờ nào
+  for (const q of G.parts) if (q.style !== 'term' && q.els.length) {
+    const e = M.els[q.els[0]], d = driverOf(M, e), b = d?.el.box, z = b && { el: d.el.id, p: d.el.p, at: gridOf(M.pages[d.el.p].grid, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2) };
+    if (z) q[d.far ? 'far' : 'coil'] = z; else if (e.type === 'contact' && !q.zone && q.name === 'tiếp điểm rơ le' && isRelay(q.tag)) q.alone = true;
+  }
   // phía nào chưa lần ra được thì ghi rõ ở đầu dây đó
   circuits.forEach((c, ci) => { const q = out.find(z => z.goalOf?.has(ci)), at = ci ? null : G.points.find(p => p.goal); for (const side of ['feed', 'back']) if (!c.R[side].length) { const p = at || q && (side === 'feed' ? q.a : q.b); if (p) p.lost = side; } });
   // màu dây theo điện thế: đỏ là phần nối tới nguồn cấp, xanh là phần nối tới đường về, tính đến chỗ có phụ tải
-  const reach = (from, side) => { const Q = [...from]; Q.forEach(p => p.pole ||= side); while (Q.length) { const p = Q.pop(); for (const q of p.parts) if (!q.load) for (const o of [q.a, q.b]) if (!o.pole) { o.pole = side; Q.push(o); } } };
-  const ends = side => G.points.filter(p => p.src.some(s => s.side === side)); reach(ends('feed'), 'feed'); reach(ends('back'), 'back');
-  for (const p of G.points) p.pole ||= p.sides.has('feed') || !p.sides.has('back') ? 'feed' : 'back';
+  // hai phía cùng lan ra một lượt: mạch không có phụ tải ở giữa thì mỗi đoạn dây lấy màu của đầu gần nó hơn
+  const Q = ['feed', 'back'].flatMap(side => G.points.filter(p => !p.pole && p.src.some(s => s.side === side)).map(p => ((p.pole = side), p)));
+  for (let i = 0; i < Q.length; i++) for (const q of Q[i].parts) if (!q.load) for (const o of [q.a, q.b]) if (!o.pole) { o.pole = Q[i].pole; Q.push(o); }
+  for (const p of G.points) p.pole ||= p.lost === 'feed' || p.sides.has('feed') || !p.sides.has('back') ? 'feed' : 'back';
   others(M, G); return G;
 }
 
 /** Trên mỗi dây còn thiết bị nào khác đấu chung mà sơ đồ trích không vẽ: phải biết trước khi tách dây hoặc cô lập. */
 function others(M, G) {
-  const used = new Set([...G.parts, ...G.marks].flatMap(q => q.els));
+  const used = new Set([...G.parts, ...G.marks].flatMap(q => q.els)), drawn = new Set([...G.parts, ...G.marks].map(q => key(q.tag)).filter(Boolean));
   const nets = new Map(); // điện thế (các lưới nối liền qua chuyển trang) -> điểm trên sơ đồ
   for (const o of G.points) { const n = /^n(\d+)$/.exec(o.id) || G.parts.flatMap(q => (q.a === o || q.b === o ? q.on : [])).flatMap(z => [z.a, z.b]).map(k => /^n(\d+)$/.exec(k || '')).find(Boolean); if (n) { const w = sameWire(M, [M.nodes[+n[1]].net]), k = Math.min(...w); o.net = k; if (!nets.has(k)) nets.set(k, { w, o: [] }); nets.get(k).o.push(o); } }
   G.more = [];
@@ -131,7 +137,7 @@ function others(M, G) {
     const l = new Map();
     for (const n of w) for (const id of M.nets[n].els) {
       const e = M.els[id]; if (used.has(id) || ['textgap', 'offpage', 'pinbox'].includes(e.type) || !(e.full || e.tag)) continue;
-      const q = e.pins.find(z => M.nodes[z.n].net === n), s = e.full || [e.tag, q?.name].filter(Boolean).join(':'); if (!l.has(key(s))) l.set(key(s), { s, p: e.p, el: id });
+      const q = e.pins.find(z => M.nodes[z.n].net === n), s = e.full || [e.tag, q?.name].filter(Boolean).join(':'); if (drawn.has(key(s))) continue; if (!l.has(key(s))) l.set(key(s), { s, p: e.p, el: id });
     }
     if (l.size) G.more.push({ wire: o.flatMap(z => z.wires)[0] || o.flatMap(z => z.src)[0]?.s || '', rail: o.some(z => z.src.length) || l.size > 8, list: [...l.values()] });
   }

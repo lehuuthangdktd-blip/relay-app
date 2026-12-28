@@ -170,8 +170,17 @@ function sameTerminals({ M, opposed, shorted, together }) {
   }
 }
 
+/** Các mạch đã nối liền nhau bằng mũi tên hoặc cực đấu dây, là cùng một dây. Trả về hàm cho biết mạch thuộc dây nào. */
+function wiresOf(M) {
+  const up = M.nets.map((_, i) => i), top = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, tie = (a, b) => { up[top(M.nodes[a].net)] = top(M.nodes[b].net); };
+  for (const l of M.links) if (l.sure !== false) tie(l.a, l.b);
+  for (const e of M.els) if (e.type === 'terminal') for (const [i, j] of e.links || []) tie(e.pins[i].n, e.pins[j].n);
+  return top;
+}
+
 /** Cùng số dây ở chỗ khác. Số có 1-2 chữ số, tên chỉ một chữ cái (pha A, B, C) quá phổ biến nên không tự nối. */
 function sameNumbers({ M, byLabel, pageOf, opposed, shorted }) {
+  const wire = wiresOf(M); // hai bên cực X1:5 cùng số 133: đã nối qua cực rồi, nối thêm theo số dây sẽ đi tắt qua cực đó
   const digits = i => M.nets[i].labels.filter(s => /\d{2}/.test(s) && sameWire(s) && !sourceOf(s)).map(wireKey);
   /** Hai mạch đều có số dây riêng mà không số nào trùng nhau, hoặc một bên là dây tiếp địa: không phải một dây. */
   const differ = (a, b) => { const x = digits(a), y = digits(b); if (x.length && y.length && !x.some(k => y.includes(k))) return true; const e = i => M.nets[i].labels.some(s => sourceOf(s)?.pol === 'E'); return e(a) !== e(b); };
@@ -182,7 +191,7 @@ function sameNumbers({ M, byLabel, pageOf, opposed, shorted }) {
     if (src && src.pol === 'E' || ![...set].every(i => sameWire(own(i)))) continue;
     const cost = PASS_COST.samelabel + (src ? 1 : 0), by = new Map();
     for (const i of set) { const g = M.group[pageOf(i)]; if (!by.has(g)) by.set(g, []); by.get(g).push({ s: own(i), net: i, n: labelNode(M, i, own(i)) }); }
-    const tie = (a, b, g) => { if (!opposed(a.net, b.net) && !shorted(a.net, b.net) && !differ(a.net, b.net)) M.links.push({ a: a.n, b: b.n, type: 'samelabel', sure: false, cost, label: b.s, g }); };
+    const tie = (a, b, g) => { if (wire(a.net) !== wire(b.net) && !opposed(a.net, b.net) && !shorted(a.net, b.net) && !differ(a.net, b.net)) M.links.push({ a: a.n, b: b.n, type: 'samelabel', sure: false, cost, label: b.s, g }); };
     for (const l of by.values()) if (l.length <= 5) { for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) tie(l[i], l[j]); } else if (l.length <= 40) for (let i = 1; i < l.length; i++) tie(l[i - 1], l[i]);
     if (by.has(-1)) for (const [g, l] of by) if (g >= 0) tie(by.get(-1)[0], l[0], g); // g: chỉ dùng khi vị trí cần xem nằm trong cụm g hoặc ở trang dùng chung
   }
