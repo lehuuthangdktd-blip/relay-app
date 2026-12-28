@@ -42,7 +42,8 @@ export function coilRole(M, e) {
   return score >= (isRelay(e.tag) ? 4 : 1) && role ? { role, score } : { role: '', score: 0 };
 }
 
-const COILS = new Set(['coil', 'load', 'symbol', 'resistor', 'motor']);
+/** Các loại phần tử có thể là cuộn cắt, cuộn đóng. */
+export const COILS = new Set(['coil', 'load', 'symbol', 'resistor', 'motor']);
 /** Các cuộn cắt hoặc cuộn đóng trên bản vẽ, chắc nhất đứng trước. */
 export function coilsFor(M, role) {
   const l = [];

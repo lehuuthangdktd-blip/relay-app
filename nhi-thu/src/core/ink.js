@@ -7,7 +7,8 @@ export const INKS = { line: '#111111', feed: '#d5201a', back: '#0a50dc', warn: '
 const maps = {};
 /** Bảng ký tự của phông: ký tự -> [số thứ tự nét chữ, bề rộng trên 1000]. */
 export function glyphs(bold) { const k = bold ? 'dam' : 'thuong'; return (maps[k] ||= (f => new Map([...f.chars].map((c, i) => [c, [f.gid[i], f.adv[i]]])))(FONT[k])); }
-const other = c => (/[\u2e80-\uffef]/.test(c) ? 1000 : 600);
+/** Bề rộng trên 1000 của chữ không có trong phông: chữ Hán rộng bằng cao. */
+export const other = c => (/[\u2e80-\uffef]/.test(c) ? 1000 : 600);
 /** Bề rộng dòng chữ cao h (chiều cao chữ hoa). */
 export function textWidth(s, h, bold = false) { const g = glyphs(bold); let w = 0; for (const c of s) w += g.get(c)?.[1] ?? other(c); return w * h / CAP; }
 

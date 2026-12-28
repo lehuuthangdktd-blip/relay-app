@@ -53,7 +53,7 @@ button:disabled{opacity:.4;cursor:default}
 @media(hover:hover){#prev:hover,#next:hover,#now:hover{background:var(--soft)}}
 #prev:disabled,#next:disabled{opacity:.25}
 #now{flex:1;padding:6px 4px;text-align:left;line-height:1.3}
-#now b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#now span{display:block;font-size:14px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#now b{display:block;font-weight:600;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#now span{display:block;font-size:14px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 .goal h2{font-size:26px;line-height:1.12;font-weight:700;letter-spacing:-.015em;overflow-wrap:anywhere}
 .goal p{color:var(--mute);font-size:15px;margin-top:2px}
@@ -106,6 +106,9 @@ button:disabled{opacity:.4;cursor:default}
 .note p+p{margin-top:8px}
 .link{font-weight:600;color:var(--back);text-decoration:underline;text-underline-offset:3px;text-align:left;padding:4px 0}
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.draw{display:block;width:100%;margin-top:14px;padding:8px 14px;text-align:left;font-size:16px;line-height:1.3;white-space:normal}.draw small{display:block;font-size:14px;font-weight:400;opacity:.8}
+.field{display:block;margin-top:16px;font-size:14px;font-weight:600}.field input[type=text]{display:block;width:100%;height:46px;border:2px solid var(--ink);border-radius:10px;background:var(--bg);padding:0 12px;font-size:16px;font-weight:500;margin-top:6px}
+.field.check{display:flex;gap:10px;align-items:center;min-height:44px;margin-top:8px;font-size:15px;font-weight:500}.field.check input{width:22px;height:22px;flex:none;accent-color:var(--page)}
 .tip{display:none;width:100%;text-align:left;font-size:15px;line-height:1.4;min-height:44px}
 .hint{font-size:15px;color:var(--mute);margin-top:8px}
 
@@ -113,12 +116,14 @@ button:disabled{opacity:.4;cursor:default}
 #stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #over{touch-action:none;cursor:grab}#over.hot{cursor:pointer}#over.drag{cursor:grabbing}#stage.edit #over{cursor:crosshair}
 #bar{position:absolute;left:12px;right:12px;bottom:calc(12px + var(--sheet,0px));display:flex;justify-content:space-between;gap:8px;pointer-events:none}
-#bar>div{pointer-events:auto;display:flex;background:var(--bg);border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.25);overflow:hidden}
+#zoom{margin-left:auto}#bar>div{pointer-events:auto;display:flex;background:var(--bg);border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.25);overflow:hidden}
 #bar button{min-width:44px;height:44px;display:grid;place-items:center;font-weight:600;font-size:15px;padding:0 6px;white-space:nowrap}
 #bar button:disabled{opacity:.3}
 @media(hover:hover){#bar button:hover{background:var(--soft)}}
 #pn{line-height:1.15}#pn small{display:block;font-size:12px;font-weight:500;color:var(--mute);text-align:center}
 #ret{position:absolute;left:12px;bottom:calc(66px + var(--sheet,0px));min-height:44px;padding:0 16px 0 12px;border-radius:12px;background:var(--page);color:light-dark(#fff,#0e1116);font-weight:600;font-size:15px;display:flex;align-items:center;gap:8px;box-shadow:0 2px 10px rgba(0,0,0,.3)}
+#draw{position:absolute;right:12px;top:12px;min-height:44px;padding:0 14px;border-radius:12px;background:var(--key);color:var(--keyt);font-weight:600;font-size:15px;box-shadow:0 2px 10px rgba(0,0,0,.3);display:none}
+#walk.one #prev,#walk.one #next{display:none}#walk.one #now{padding-left:16px}
 #tools{position:absolute;left:12px;right:12px;top:12px;background:var(--bg);border-radius:14px;box-shadow:0 4px 18px rgba(0,0,0,.3);padding:10px 12px;max-width:640px;margin:0 auto}
 #tools p{font-size:15px;margin-bottom:8px}
 #load{position:absolute;left:12px;top:12px;right:12px;margin:0 auto;max-width:420px;background:var(--bg);border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.3);padding:10px 14px;font-size:15px;font-weight:500;overflow:hidden}
@@ -158,6 +163,7 @@ dialog .acts{justify-content:flex-end}
   #panel.solo:not(.open) #body>:not(.tip){display:none}
   #panel.solo:not(.open) .tip{display:block}
   #tools{padding:8px 10px}
+  #draw{display:block}
 }
 @media(max-width:380px){#go{padding:0 12px}h1{font-size:17px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

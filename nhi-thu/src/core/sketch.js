@@ -3,6 +3,7 @@
 import { Ink, textWidth, wrap, clip } from './ink.js';
 import { sheetName, missText } from './trace.js';
 import { key, sourceOf } from './labels.js';
+import { describe } from './model.js';
 
 /** Chiều cao ô và nửa chiều cao ký hiệu, theo kiểu ký hiệu. */
 const CELL = { term: 8.8, contact: 15, mcb: 15, limit: 15, button: 15, switch: 15, fuse: 15, link: 14, coil: 17, lamp: 17, motor: 18, device: 21, trafo: 21, symbol: 16, jump: 15 };
@@ -21,6 +22,17 @@ const NAVY = 'mute';
 export function placeName(M, z) {
   const s = sheetName(M, z.p) || `trang ${z.p + 1}`; if (!z.at) return s;
   return /^\d+$/.test(z.at) && s.startsWith('=') ? `${s}.${z.at}` : `${s}, ô ${z.at}`;
+}
+/** Tiêu đề, dòng mô tả và danh sách tờ gốc để ghi vào khung tên khi người dùng chưa sửa. */
+export function headOf(M, G) {
+  const c = G.circuits[0], q = G.parts.find(q => q.goal === 'main'), uniq = l => [...new Set(l.filter(Boolean))], ends = l => uniq(l.map(r => (r.source.kind === 'ref' ? 'chỗ ghi ' : '') + (r.source.s || 'nguồn chưa rõ tên'))).slice(0, 3).join(', ');
+  const tag = c.R.el ? c.R.el.full || c.R.el.tag || '' : c.hit.label || '', what = c.R.el ? q?.name || describe(c.R.el) : 'dây', name = `${what} ${tag || 'không ghi tên'}`, from = ends(c.R.feed), to = ends(c.R.back);
+  const ps = uniq([...G.parts, ...G.marks].flatMap(q => q.places.map(z => z.p + 1)).concat(G.points.flatMap(p => p.src.map(s => s.p + 1)))).sort((a, b) => a - b).map(p => sheetName(M, p - 1) || `trang ${p}`);
+  return {
+    title: `SƠ ĐỒ TRÍCH ${{ trip: 'MẠCH CẮT', close: 'MẠCH ĐÓNG' }[G.role] || 'MẠCH'} ${c.R.el ? tag : name}`.trim().toUpperCase(),
+    sub: `${from ? `Từ ${from} đến ${name}` : `Đến ${name}, chưa lần ra nguồn`}${to ? `, về ${to}` : ''}`,
+    sheets: ps.map((s, i) => (/^tờ \d+$/.test(s) ? s.slice(3) : i && s.includes('/') && ps[i - 1].split('/')[0] === s.split('/')[0] ? s.split('/')[1] : s)).join(', '),
+  };
 }
 const placesOf = (M, q) => q.places.slice(0, 2).map(z => placeName(M, z)).join('; ') + (q.places.length > 2 ? '...' : '');
 /** Tên đầy đủ của một phần tử: kèm tên thiết bị chứa nó, ví dụ "F21 BO1". */

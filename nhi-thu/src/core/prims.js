@@ -126,6 +126,9 @@ function asArc(pts, closed) {
   return { ...f, full: false, sweep };
 }
 
+/** Diện tích đa giác. */
+const area = P => { let a = 0; for (let i = 0; i < P.length; i++) { const [x0, y0] = P[i], [x1, y1] = P[(i + 1) % P.length]; a += x0 * y1 - x1 * y0; } return Math.abs(a) / 2; };
+
 /** Chấm nối, mũi tên bị xuất thành nhiều mảnh tam giác nhỏ (DXF đời cũ, một số máy in PDF): ghép lại thành một hình. */
 function joinShards(paths, u) {
   const S = [];
@@ -134,7 +137,6 @@ function joinShards(paths, u) {
   const at = new Map(), ds = new DSU(S.length), q = 0.02 * u;
   S.forEach((p, i) => { for (const [x, y] of p.pts) { const k = `${Math.round(x / q)},${Math.round(y / q)}`; if (at.has(k)) ds.union(at.get(k), i); else at.set(k, i); } });
   const G = new Map(); S.forEach((p, i) => { const r = ds.find(i); if (!G.has(r)) G.set(r, []); G.get(r).push(p); });
-  const area = P => { let a = 0; for (let i = 0; i < P.length; i++) { const [x0, y0] = P[i], [x1, y1] = P[(i + 1) % P.length]; a += x0 * y1 - x1 * y0; } return Math.abs(a) / 2; };
   const drop = new Set(), add = [];
   for (const g of G.values()) {
     if (g.length < 3) continue;
@@ -147,6 +149,16 @@ function joinShards(paths, u) {
 function hull(P) {
   const S = [...P].sort((a, b) => a[0] - b[0] || a[1] - b[1]), side = L => { const h = []; for (const p of L) { while (h.length > 1) { const a = h[h.length - 2], b = h[h.length - 1]; if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 1e-9) break; h.pop(); } h.push(p); } h.pop(); return h; };
   return [...side(S), ...side(S.reverse())];
+}
+
+/** Nét thẳng hai đầu tròn mà phần mềm in ra thành hình tô (hay gặp ở nét đứt): trả về hai đầu nét và bề dày, hoặc null. */
+function asPill(pts, u) {
+  let cx = 0, cy = 0, xx = 0, xy = 0, yy = 0; for (const [x, y] of pts) { cx += x; cy += y; } cx /= pts.length; cy /= pts.length; for (const [x, y] of pts) { xx += (x - cx) ** 2; xy += (x - cx) * (y - cy); yy += (y - cy) ** 2; }
+  const t = Math.atan2(2 * xy, xx - yy) / 2, c = Math.cos(t), s = Math.sin(t); let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+  for (const [x, y] of pts) { const a = (x - cx) * c + (y - cy) * s, b = (y - cy) * c - (x - cx) * s; if (a < a0) a0 = a; if (a > a1) a1 = a; if (b < b0) b0 = b; if (b > b1) b1 = b; }
+  const L = a1 - a0, w = b1 - b0; if (w > 0.35 * u || L < 2.5 * w || area(pts) < 0.78 * L * w) return null;
+  const at = a => [cx + a * c - (b0 + b1) / 2 * s, cy + a * s + (b0 + b1) / 2 * c], a = at(a0 + w / 2), b = at(a1 - w / 2); // bỏ phần đầu tròn thừa ra ngoài hai đầu nét
+  if (Math.abs(a[0] - b[0]) < 0.02 * u) a[0] = b[0] = (a[0] + b[0]) / 2; if (Math.abs(a[1] - b[1]) < 0.02 * u) a[1] = b[1] = (a[1] + b[1]) / 2; return { a, b, w };
 }
 
 export function normalize(raw) {
@@ -194,6 +206,7 @@ export function normalize(raw) {
         else addSeg([(bb[0] + bb[2]) / 2, bb[1]], [(bb[0] + bb[2]) / 2, bb[3]], { lw: bw }, 'l');
         continue;
       }
+      const pill = pts.length > 7 && size > 0.4 * u ? asPill(pts, u) : null; if (pill) { addSeg(pill.a, pill.b, { lw: pill.w }, 'l'); continue; }
       const s = simplify(pts, eps);
       if (s.length > 1 && near(s[0], s[s.length - 1], eps)) s.pop();
       if (s.length === 3) { tris.push({ pts: s, fill: true, box: bb }); continue; }

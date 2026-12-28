@@ -3,7 +3,7 @@
 import { trace, condition, doubt, jumpText, sameWire } from './trace.js';
 import { isLoad, describe } from './model.js';
 import { key, wireName } from './labels.js';
-import { roleOf, driverOf, coilRole, isRelay } from './roles.js';
+import { roleOf, driverOf, coilRole, isRelay, COILS } from './roles.js';
 import { gridOf } from './naming.js';
 
 class Sets { // gộp các khóa dạng chữ thành từng nhóm
@@ -23,6 +23,7 @@ export function extract(M, hit, { drives = true, branches = 40, most = 8 } = {})
   const circuits = [], had = new Set(), maybe = [];
   const add = (hit, by) => { const R = trace(M, hit, { branches, all: true }); if (!R.feed.length && !R.back.length) return R; circuits.push({ hit, R, by }); if (R.el) had.add(R.el.id); return R; };
   const first = add(hit, null); if (!circuits.length) return { reason: first.reason || 'khong-co-day' };
+  if ([...first.feed, ...first.back].some(r => r.steps.every(s => s.kind === 'source' || s.kind === 'target'))) return { reason: 'tai-nguon' }; // chính là cực nguồn
   // rơ le nào kéo các tiếp điểm trên đường mạch, và cái gì cấp điện cho cuộn của nó
   for (let i = 0; i < circuits.length; i++) for (const r of [...circuits[i].R.feed, ...circuits[i].R.back]) for (const s of r.steps) {
     if (s.kind !== 'el' && !(s.kind === 'target' && s.el != null)) continue; const d = driverOf(M, M.els[s.el]); if (!d || d.far || had.has(d.el.id)) continue;
@@ -109,7 +110,7 @@ function finish(M, circuits, maybe, parts, info, P, T) {
     q.a.parts.push(q); q.b.parts.push(q); out.push(q);
   }
   for (const c of circuits) c.name = c.R.el ? [c.R.el.full || c.R.el.tag].filter(Boolean)[0] || describe(c.R.el) : c.hit.label || '';
-  const role = circuits[0].R.el ? coilRole(M, circuits[0].R.el).role : '';
+  const role = circuits[0].R.el && COILS.has(circuits[0].R.el.type) ? coilRole(M, circuits[0].R.el).role : '';
   if (!out.length) return { reason: 'tai-nguon' }; // vị trí nằm ngay trên dây nguồn, không có thiết bị nào ở giữa để vẽ
   const G = { points: [...pts.values()], parts: out, circuits, role, drives: maybe, marks: [...pts.values()].flatMap(o => o.marks) };
   // cuộn kéo tiếp điểm này; far: cuộn cùng tên chỉ có ở nhóm bản vẽ khác; alone: rơ le trung gian mà không thấy cuộn ở tờ nào

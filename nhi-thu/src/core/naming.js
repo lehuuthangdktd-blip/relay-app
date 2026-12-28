@@ -295,7 +295,7 @@ export function nameEverything(an) {
     let best = null, bs = 5;
     for (const i of tg.query(b[0], b[1] - 2.5 * u, b[2], b[3] + 2.5 * u)) {
       const t = texts[i];
-      if (t.use || !looksTag(t.s) || t.h < 0.8 * u) continue;
+      if (t.use || !looksTag(t.s) || t.h < 0.8 * u || /^[IQEA] ?\d{1,3}[.,]\d$/.test(t.s)) continue; // I 0.0, Q 0.1 là địa chỉ vào ra của PLC, không phải tên thiết bị
       const dy = Math.min(Math.abs(t.cy - b[1]), Math.abs(t.cy - b[3])) / u, s = dy + 0.05 * Math.min(Math.abs(t.box[0] - b[0]), Math.abs(t.cx - (b[0] + b[2]) / 2)) / u + (/\d/.test(t.s) ? 0 : 1) - (t.h > 1.2 * u ? 1 : 0);
       if (s < bs) { bs = s; best = t; }
     }

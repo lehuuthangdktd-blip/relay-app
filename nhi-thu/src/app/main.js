@@ -8,19 +8,22 @@ import { key, polName, wireName } from '../core/labels.js';
 import { learn, pageLabel } from '../core/refs.js';
 import { latest } from '../core/sheets.js';
 import { distPointBox } from '../core/geom.js';
+import { askedRole, coilsFor, coilRole, driverOf } from '../core/roles.js';
+import { fold } from '../core/viet.js';
 import { turnRaw, turnPoint, uprightTurn } from '../core/flat.js';
 import { openFiles, openSample, FileError } from './loader.js';
 import { wantsScan, readScan, readNet, endNet, lanes, stopScan } from './scan.js';
 import { withStrokes } from '../core/strokes.js';
 import { Viewer } from './viewer.js';
 import { paintTrace, paintNets, paintSpot, paintRefs, paintZone, paintJumps, segPoints, INK } from './paint.js';
+import { drawing } from './draw.js';
 import { listDocs, getDoc, getFiles, putDoc, putFiles, dropDoc, dropAll, remember, recall } from './store.js';
 import { $, h, put, toast, dialog, copyText, saveFile } from './dom.js';
 
 /** Các loại sửa tay có thể hoàn tác từng cái. refs: chữ chỉ sang tờ khác, unlinks: chỗ nối giữa hai trang bị bỏ. */
 const KINDS = ['joins', 'cuts', 'tags', 'sources', 'refs', 'unlinks'];
 const blank = () => Object.fromEntries(KINDS.map(k => [k, []]));
-const S = { doc: null, rec: null, ans: [], M: null, edits: blank(), page: 0, q: '', hits: [], hit: null, res: null, k: 0, side: 'feed', step: null, stack: [], nets: false, tool: null, pick1: null, busy: false, ret: null, spot: null, pills: [] };
+const S = { doc: null, rec: null, ans: [], M: null, edits: blank(), page: 0, q: '', hits: [], hit: null, res: null, k: 0, side: 'feed', step: null, stack: [], nets: false, tool: null, pick1: null, busy: false, ret: null, spot: null, pills: [], draw: null };
 const narrow = matchMedia('(max-width:819px)');
 const where = o => `trang ${o.p + 1}${o.at ? ', ô ' + o.at : ''}`;
 /** "trang 5 (tờ 3)", "trang 5 (=E02/25)" khi tên tờ ở khung tên khác thứ tự trang trong file. */
@@ -28,7 +31,7 @@ const pg = p => (S.M ? pageName(S.M, p) : `trang ${p + 1}`);
 
 const V = new Viewer($('stage'), {
   overlay(c, t, W, H) {
-    S.pills = []; if (!S.M) return;
+    S.pills = []; if (!S.M) return; if (S.draw?.open) return D.overlay(c, t);
     const x = S.mark || S.hit, font = getComputedStyle(document.body).fontFamily;
     if (S.nets || S.tool) { paintNets(c, t, S.page, S.M); paintRefs(c, t, S.page, S.M); }
     else if (S.res && path()) { const cur = path(); paintTrace(c, t, S.page, { M: S.M, main: S.side === 'feed' ? cur : null, back: S.side === 'back' ? cur : null, others: S.side === 'feed' ? S.res.feed.filter((_, i) => i !== S.k) : [], step: S.step && { path: cur, s: S.step }, font }); paintRefs(c, t, S.page, S.M, hotRefs(cur)); S.pills = paintJumps(c, t, S.page, S.M, cur, { font, W, H }); }
@@ -42,6 +45,9 @@ const V = new Viewer($('stage'), {
   },
   onTap: (x, y, q) => tap(x, y, q),
 });
+
+/** Tờ sơ đồ trích vẽ riêng mạch đang xem. */
+const D = drawing({ S, V, narrow, pg, path, hitOf: e => hitOf(e), show, showPage, render, bar, inset, retrace, openSheet, canShare: () => canShare() });
 
 // ---------------------------------------------------------------- mở bản vẽ
 
@@ -59,7 +65,7 @@ async function readPage(doc, i, say, last) {
 
 async function begin(doc, rec, q) {
   S.doc?.close(); stopTool(); stopScan();
-  Object.assign(S, { doc, rec, ans: new Array(doc.pages.length).fill(null), M: null, edits: { ...blank(), ...(rec?.edits || {}) }, page: 0, q: q || '', hits: [], hit: null, res: null, step: null, stack: [], nets: false, mark: null, ret: null, spot: null, busy: true });
+  Object.assign(S, { doc, rec, ans: new Array(doc.pages.length).fill(null), M: null, edits: { ...blank(), ...(rec?.edits || {}) }, page: 0, q: q || '', hits: [], hit: null, res: null, step: null, stack: [], nets: false, mark: null, ret: null, spot: null, draw: null, busy: true });
   $('q').value = S.q; $('clear').hidden = !S.q; V.low.clear(); V.page = null; V.setPage(doc.pages[0]); V.fit(null, { ms: 0 });
   openSheet(false); render(); bar();
   const n = doc.pages.length, bad = [], left = new Set(doc.pages.keys()), part = new Array(n).fill(0); let t0 = performance.now(), kept = t0, done = 0;
@@ -89,14 +95,16 @@ async function begin(doc, rec, q) {
 }
 
 function rebuild() {
-  S.M = buildModel(S.ans, S.edits); bar();
+  D.leave(); S.M = buildModel(S.ans, S.edits);
+  const move = o => ({ ...o, hit: relocate(o.hit), hits: moved(o.hits), ...(o.stack && { stack: o.stack.map(move).filter(z => z.hit) }) }), moved = l => Object.assign(l.map(relocate).filter(Boolean), { asked: l.asked });
+  S.hits = moved(S.hits); S.stack = S.stack.map(move).filter(z => z.hit); if (S.draw && !(S.draw.from = move(S.draw.from)).hit) S.draw = null; bar();
   if (S.hit) { const f = relocate(S.hit); if (f) { S.hit = f; retrace(); } else { S.hit = S.res = S.step = null; } }
   V.changed(); // khung tím quanh các địa chỉ bấm được hiện ngay khi vừa nhận ra
 }
 
 /** Đọc lại các trang có chiều xoay vừa đổi. */
 async function reread(list) {
-  const doc = S.doc, on = S.page, bad = []; S.busy = true; S.hit = S.res = S.step = S.mark = null; S.stack = []; stopTool(); render();
+  const doc = S.doc, on = S.page, bad = []; D.leave(); S.busy = true; S.hit = S.res = S.step = S.mark = S.draw = null; S.stack = []; stopTool(); render();
   for (const i of list) {
     S.ans[i] = null; if (S.rec?.ocr) delete S.rec.ocr[i];
     try { await readPage(doc, i, (s, f) => { if (S.doc === doc) progress(`Đang đọc lại trang ${i + 1}${s ? ', ' + s : ''}`, f); }); } catch (e) { if (S.doc !== doc) return; console.error('Trang', i + 1, e); bad.push(i + 1); }
@@ -161,15 +169,20 @@ function go(q, quiet) {
   S.q = q.trim(); hideSug();
   if (!S.q) return;
   if (!S.M) { if (!quiet) toast('Bản vẽ đang được nhận dạng, kết quả sẽ hiện ngay khi xong.'); return; }
-  const r = search(S.M, S.q);
+  const role = askedRole(S.q); let r = search(S.M, S.q); if (role && !r.some(o => o.exact && o.kind !== 'text')) r = coilsFor(S.M, role).map(roleHit); // "mạch cắt": tìm theo chức năng của cuộn
   S.nets = false; stopTool();
-  if (!r.length) { if (quiet && S.busy) return; Object.assign(S, { hits: [], hit: null, res: null, step: null, mark: null, spot: null, miss: S.q }); render(); V.changed(); openSheet(true); return; }
+  if (!r.length) { if (quiet && S.busy) return; D.leave(); Object.assign(S, { hits: [], hit: null, res: null, step: null, mark: null, spot: null, draw: null, miss: S.q }); render(); bar(); V.changed(); openSheet(true); return; }
+  D.leave(); S.draw = null; if (r[0].role) { S.hits = r.length > 1 ? Object.assign(r.slice(0, 40), { asked: role }) : []; pick(r[0], { fresh: true }); return; }
   // các vị trí cùng tên: cuộn dây trước, tiếp điểm sau
   const same = r.filter(o => o.exact); S.hits = same.length > 1 ? same.slice(0, 40) : r.length > 1 && !same.length ? r.slice(0, 12) : [];
   pick(r[0], { fresh: true });
 }
 
+/** Cuộn cắt hoặc cuộn đóng, tìm được nhờ chức năng chứ không nhờ tên. */
+const roleHit = e => { const role = coilRole(S.M, e).role; return { ...hitOf(e), what: role === 'close' ? 'cuộn đóng' : 'cuộn cắt', role }; };
+
 function pick(x, { fresh = false, keepHits = false } = {}) {
+  D.leave();
   if (S.hit && !fresh) S.stack.push({ hit: S.hit, hits: S.hits, k: S.k, side: S.side, q: S.q });
   if (fresh) S.stack.length = 0; else if (!keepHits) S.hits = [];
   if (fresh && !keepHits) S.all = false;
@@ -246,16 +259,15 @@ function show(s) {
 function bar() {
   const n = S.doc?.pages.length || 0, g = S.doc?.pages[S.page];
   const no = S.M ? sheetName(S.M, S.page) : '', b = $('ret'), z = S.ret; b.hidden = !z || z.p === S.page; if (z) b.replaceChildren('Về trang ' + (z.p + 1));
-  $('pn').replaceChildren(n ? `Trang ${S.page + 1}/${n}` : '', no && no !== `tờ ${S.page + 1}` ? h('small', null, no) : ''); $('pn').title = g?.label || ''; $('pp').disabled = S.page <= 0; $('px').disabled = S.page >= n - 1; $('pager').hidden = n < 2;
+  if (S.draw?.open || S.draw && b.hidden) { b.hidden = false; b.replaceChildren(S.draw.open ? 'Về bản vẽ gốc' : `Về sơ đồ trích ${S.draw.name}`.trim()); }
+  $('over').setAttribute('aria-label', S.draw?.open ? 'Sơ đồ trích. Chạm vào thiết bị để mở chỗ đó trên bản vẽ gốc.' : 'Bản vẽ. Kéo để di chuyển, chụm hoặc lăn chuột để phóng, chạm vào dây hoặc thiết bị để dò mạch.');
+  $('pn').replaceChildren(n ? `Trang ${S.page + 1}/${n}` : '', no && no !== `tờ ${S.page + 1}` ? h('small', null, no) : ''); $('pn').title = g?.label || ''; $('pp').disabled = S.page <= 0 || !!S.draw?.open; $('px').disabled = S.page >= n - 1 || !!S.draw?.open; $('pager').hidden = n < 2 || !!S.draw?.open;
 }
 
 // ---------------------------------------------------------------- bảng kết quả
 
 const nameEnd = (s, out) => (s.kind === 'el' ? [s.s || s.what, out ? s.pinOut : s.pinIn].filter(Boolean).join(':') : s.kind === 'jump' ? `trang ${(out ? s.from : s.p) + 1}` : s.kind === 'target' ? [s.s || s.what, s.pin].filter(Boolean).join(':') : s.kind === 'source' ? s.s || 'nguồn' : s.s || 'cực không ghi tên');
 const segName = s => (s.wire ? 'Dây ' + s.wire : 'Dây không ghi số') + (s.manual ? ' (nối tay)' : '');
-
-/** Cuộn dây điều khiển tiếp điểm này, để tra tiếp vì sao tiếp điểm chưa đóng. */
-function driver(e) { if (e.type !== 'contact' || !e.tag || e.release) return null; const k = key(e.tag); return S.M.els.find(x => x !== e && (x.type === 'coil' || x.type === 'motor') && x.tag && key(x.tag) === k && !x.release) || null; }
 
 function rows(r) {
   const st = r.steps, last = st.length - 1;
@@ -266,11 +278,11 @@ function rows(r) {
     else if (s.kind === 'seg') { icon = s.no; main = segName(s); sub = `từ ${prev ? nameEnd(prev, true) : ''} đến ${next ? nameEnd(next, false) : ''}`; }
     else if (s.kind === 'term') { main = s.s || 'Cực không ghi tên'; sub = 'cực đấu dây'; loc = where(s); }
     else if (s.kind === 'el') {
-      const c = condition(s), e = S.M.els[s.el], d = driver(e);
+      const c = condition(s), e = S.M.els[s.el], d = driverOf(S.M, e); // cuộn kéo tiếp điểm này, để tra tiếp vì sao tiếp điểm chưa đóng
       main = [s.s || cap(s.what) + ' không ghi tên', pinText(s)].filter(Boolean).join('  ');
       sub = [s.s ? s.what : '', e.zone ? 'trong ' + e.zone : '', c?.state].filter(Boolean).join(', '); if (c?.need) sub = [sub, ', ', h('em', null, c.need)];
       if (s.guess) { cls += ' guess'; sub = 'bên trong thiết bị không vẽ mạch, phần này là phỏng đoán'; }
-      loc = where(s); if (d) also = h('button', { type: 'button', cls: 'also', onclick: () => pick(hitOf(d)) }, `Xem cuộn ${d.tag}, trang ${d.p + 1}`);
+      loc = where(s); if (d) also = h('button', { type: 'button', cls: 'also', onclick: () => pick(hitOf(d.el)) }, d.far ? `Có cuộn ${d.el.tag} ở ${pg(d.el.p)}, chưa chắc cùng rơ le` : `Xem cuộn ${d.el.tag}, trang ${d.el.p + 1}`);
     } else if (s.kind === 'jump') {
       main = s.p === s.from ? 'Nối sang chỗ khác cùng trang' : 'Sang ' + pg(s.p); sub = [jumpText(s), doubt(s)].filter(Boolean).join(', '); loc = s.at ? 'ô ' + s.at : ''; if (!s.sure) cls += ' guess';
       if (!s.sure && s.p !== s.from) also = s.how === 'samelabel' || s.how === 'terminal' ? h('button', { type: 'button', cls: 'also', onclick: groupsDialog }, `Trang ${s.p + 1} là của tủ khác?`) : h('button', { type: 'button', cls: 'also', onclick: () => unlink(s.nb, s.na) }, 'Không đúng, bỏ chỗ nối này');
@@ -306,12 +318,15 @@ function chips(list, cur, same) {
 
 function render() {
   const B = $('body'), x = S.hit, r = path(), M = S.M; S.solo = false;
-  B.replaceChildren(); $('walk').hidden = !r && x?.kind !== 'ref'; $('panel').classList.toggle('solo', !r && !x && !S.miss);
+  if (S.nets || S.tool) D.leave();
+  B.replaceChildren(); $('walk').hidden = !r && x?.kind !== 'ref'; $('walk').classList.toggle('one', !!S.draw?.open); $('panel').classList.toggle('solo', !r && !x && !S.miss); $('draw').hidden = !canDraw() || !!S.draw?.open || drawn();
+  if (S.draw?.open) { $('walk').hidden = !narrow.matches; D.panel(B); D.line(); inset(); return; }
   if (S.nets || S.tool) { $('walk').hidden = true; put(B, h('div', { cls: 'goal' }, h('h2', null, 'Mạch đã nhận ra')), h('p', { cls: 'hint' }, 'Mỗi màu là một mạch nối liền. Hai dây chạm nhau mà khác màu, hoặc khác mạch mà cùng màu, là chỗ cần sửa.' + (S.doc.pages.length > 1 ? ' Khung tím là chữ chỉ sang trang khác đã nối được, khung vàng là chưa nối được.' : '')), h('div', { cls: 'acts' }, !S.tool && h('button', { type: 'button', cls: 'main', onclick: startTool }, 'Sửa nhận dạng'), h('button', { type: 'button', cls: 'plain', onclick: () => { S.nets = false; stopTool(); render(); V.changed(); } }, 'Quay lại')), editList()); inset(); return; }
   if (S.miss) { miss(B); inset(); return; }
   if (!x) {
     put(B, h('button', { type: 'button', cls: 'tip', onclick: () => openSheet(true) }, S.busy ? 'Đang nhận dạng bản vẽ' : 'Nhập vị trí ở ô phía trên, hoặc chạm thẳng vào dây' + (M?.refs.some(r => r.to) ? ', vào địa chỉ sang trang' : '') + ' trên bản vẽ.')); // điện thoại: bảng thu gọn chỉ còn dòng này để bản vẽ chiếm gần hết màn hình
     put(B, h('div', { cls: 'goal' }, h('h2', null, S.busy ? 'Đang nhận dạng bản vẽ' : 'Nhập vị trí cần xem')), h('p', { cls: 'hint' }, 'Gõ tên thiết bị, cực hàng kẹp hoặc số dây ở ô phía trên, hoặc chạm thẳng vào dây trên bản vẽ. Đường mạch từ nguồn đến đó sẽ sáng lên và được liệt kê từng đoạn.'));
+    if (M && !S.busy) put(B, quick());
     const some = M && !S.busy ? starters() : []; if (some.length) put(B, h('div', { cls: 'sect' }, h('h3', null, 'Có trong bản vẽ này'), chips(some)));
     if (M && !S.busy && !(M.sources || []).length) put(B, h('div', { cls: 'note warn' }, h('p', null, 'Chưa nhận ra cực nguồn nào trên bản vẽ (ví dụ +110VDC, L+, +KM). Khi dò, ứng dụng sẽ hỏi đầu dây nào là nguồn.')));
     if (M && !S.busy && S.doc.pages.length > 1) put(B, h('div', { cls: 'note' + (M.refs.some(r => r.to) ? '' : ' warn') }, h('p', null, linkLine() + (M.refs.some(r => r.to) ? ' Chạm vào chữ chỉ trang ở đầu dây để tới đúng đầu dây bên kia. ' : ' '), h('button', { type: 'button', cls: 'link', onclick: openLinks }, 'Xem các chỗ chuyển trang'))));
@@ -322,7 +337,8 @@ function render() {
   if (x.kind === 'links') { linkList(B); inset(); return; }
   // ---- vị trí ----
   put(B, h('div', { cls: 'goal' }, h('div', null, h('h2', null, x.label || cap(x.what)), h('p', null, [x.label ? x.what : '', x.p != null ? where(x) : ''].filter(Boolean).join(', '))), S.stack.length > 0 && h('button', { type: 'button', cls: 'plain', onclick: back }, 'Quay lại')));
-  if (S.hits.length > 1) put(B, h('div', { cls: 'sect' }, h('h3', null, S.hits[0].exact ? `${S.hits.length} vị trí cùng tên` : 'Vị trí gần giống'), chips(S.hits, x, S.hits[0].exact)));
+  if (S.hits.length > 1) put(B, h('div', { cls: 'sect' }, h('h3', null, S.hits.asked ? `${S.hits.length} ${S.hits.asked === 'close' ? 'cuộn đóng' : 'cuộn cắt'}, chọn cuộn cần xem` : S.hits[0].exact ? `${S.hits.length} vị trí cùng tên` : 'Vị trí gần giống'), chips(S.hits, x, S.hits[0].exact)));
+  if (canDraw()) put(B, h('button', { type: 'button', cls: 'main draw', onclick: drawn() ? D.resume : D.draw }, drawn() ? 'Về sơ đồ trích' : 'Vẽ sơ đồ trích', h('small', null, drawn() ? 'Quay lại tờ vừa vẽ' : 'Gom cả mạch về một tờ, từ nguồn đến ' + (x.label || 'vị trí này'))));
   if (x.kind === 'zone') { const list = M.els.filter(e => e.p === x.p && e.zone === x.label && (e.tag || e.full)).slice(0, 40).map(hitOf); put(B, h('div', { cls: 'sect' }, h('h3', null, 'Chọn phần tử bên trong để dò'), list.length ? chips(list) : h('p', { cls: 'hint' }, 'Khung này không có phần tử nào được nhận ra.'))); inset(); return; }
   if (x.kind === 'page') { inset(); return; }
   if (x.kind === 'ref') { refCard(B, x); mark(); inset(); return; }
@@ -347,19 +363,34 @@ function render() {
   put(B, h('div', { cls: 'note' }, h('p', null, 'Kết quả đọc từ nét vẽ, không phải hiện trạng đấu nối. Trước khi thao tác phải đối chiếu tại tủ và đo kiểm tra không còn điện.'), S.doc.sample && h('p', null, 'Đây là bản vẽ mẫu, số liệu tự đặt.'), !S.doc.sample && [...new Set((r?.steps || [x]).map(s => s.p))].some(p => S.rec?.ocr?.[p]) && h('p', null, 'Chữ ở trang này đọc từ ảnh nên có thể nhầm, ví dụ O với 0, 1 với 7. Cần so lại tên và số với bản gốc.')));
   mark(); inset();
 }
+/** Vị trí đang xem có mạch để vẽ thành sơ đồ trích hay không. */
+const canDraw = () => !S.busy && !S.tool && !S.nets && ['el', 'pin', 'net'].includes(S.hit?.kind) && !!S.res && (S.res.feed.length > 0 || S.res.back.length > 0);
+/** Sơ đồ trích đang giữ là của chính vị trí này. */
+const drawn = () => { const a = S.draw?.from.hit, b = S.hit; return !!a && !!b && a.kind === b.kind && a.p === b.p && a.pin === b.pin && (a.kind === 'net' ? a.net === b.net : a.el === b.el); };
 const isDc = () => { const p = S.res?.feed[0]?.source.pol || S.res?.back[0]?.source.pol; return p === '+' || p === '-'; };
 const side = s => { S.side = s; render(); overview(); };
 function back() { const o = S.stack.pop(); if (!o) return; Object.assign(S, { hits: o.hits, hit: o.hit, k: o.k, side: o.side, q: o.q, res: null, step: null, mark: null, miss: null }); retrace(); render(); overview(); }
 
 function miss(B) {
-  const near = similar(S.miss), a = addressOf(S.M, S.miss);
+  const role = askedRole(S.miss); if (role) return missRole(B, role); const near = similar(S.miss), a = addressOf(S.M, S.miss);
   put(B, h('div', { cls: 'goal' }, h('h2', null, `Không thấy "${S.miss}"`)), h('p', { cls: 'hint' }, a && !a.goals.length ? lack({ ...a, p: S.page }) : 'Kiểm tra lại cách ghi trên bản vẽ, hoặc chạm thẳng vào vị trí đó.'));
   if (near.length) put(B, h('div', { cls: 'sect' }, h('h3', null, 'Tên gần giống'), chips(near)));
+}
+/** Gõ "mạch cắt" mà bản vẽ không ghi cuộn nào là cuộn cắt: cho chọn trong các cuộn đang có. */
+function missRole(B, role) {
+  const seen = new Set(), l = S.M.els.filter(e => e.type === 'coil' && (e.full || e.tag) && !seen.has(e.full || e.tag) && seen.add(e.full || e.tag)).map(hitOf), s = role === 'close' ? 'đóng' : 'cắt';
+  put(B, h('div', { cls: 'goal' }, h('h2', null, `Chưa rõ đâu là cuộn ${s}`)), h('p', { cls: 'hint' }, `Bản vẽ không ghi cuộn nào là cuộn ${s} theo cách ứng dụng nhận ra được (${role === 'close' ? 'YC, HC, CLOSING COIL, cuộn đóng' : 'YT, TC, TRIP COIL, cuộn cắt'}). Hãy gõ tên cuộn đó, hoặc chạm thẳng vào nó trên bản vẽ.`));
+  if (l.length) put(B, h('div', { cls: 'sect' }, h('h3', null, 'Các cuộn dây có trên bản vẽ'), chips(l)));
 }
 function similar(q) {
   const k = key(q), D = (a, b) => { let p = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; };
   const seen = new Set();
   return S.M.index.filter(o => o.kind === 'el' || o.kind === 'net').map(o => ({ o, d: D(k, o.k) })).filter(z => z.d <= Math.max(1, Math.floor(k.length / 3))).sort((a, b) => a.d - b.d).map(z => z.o).filter(o => !seen.has(o.k) && seen.add(o.k)).slice(0, 8);
+}
+/** Mạch cắt, mạch đóng có trên bản vẽ: bấm một lần là ra sơ đồ trích. */
+function quick() {
+  const l = ['trip', 'close'].flatMap(r => coilsFor(S.M, r).slice(0, 4)).map(roleHit); if (!l.length) return null;
+  return h('div', { cls: 'sect' }, h('h3', null, 'Vẽ sơ đồ trích'), h('div', { cls: 'chips' }, l.map(o => h('button', { type: 'button', onclick: () => { S.q = $('q').value = o.label; $('clear').hidden = !o.label; pick(o, { fresh: true }); D.draw(); } }, `${o.role === 'close' ? 'Mạch đóng' : 'Mạch cắt'} ${o.label}`.trim(), h('small', null, where(o))))));
 }
 /** Vài vị trí tiêu biểu để người dùng thử ngay: cuộn dây, đèn, cực đấu dây. */
 function starters() {
@@ -519,6 +550,7 @@ function mark() {
   $('prev').disabled = !S.step; $('next').disabled = i === segs.length - 1 && S.step?.kind === 'seg';
 }
 function walk(d) {
+  if (S.draw?.open) return;
   if (S.hit?.kind === 'ref') { const b = $(d > 0 ? 'next' : 'prev'); if (!b.disabled) turnEnd(S.hit, d > 0); return; }
   const r = path(); if (!r) return; const segs = r.steps.filter(s => s.kind === 'seg'); if (!segs.length) return;
   let i = segs.indexOf(S.step);
@@ -533,12 +565,13 @@ let sug = [], act = -1;
 function suggest() {
   const q = $('q').value; $('clear').hidden = !q; act = -1;
   if (!q.trim() || !S.M) return hideSug();
-  sug = search(S.M, q, 40).slice(0, 12);
-  const L = $('sug'); L.replaceChildren(...(sug.length ? sug.map((o, i) => h('li', { role: 'option', id: 'sug' + i, 'aria-selected': 'false', onpointerdown: e => e.preventDefault(), onclick: () => choose(i) }, h('b', null, o.label), h('small', null, o.kind === 'page' ? '' : `tr. ${o.p + 1}${o.at ? ' ' + o.at : ''}`), h('span', null, o.what))) : [h('li', { cls: 'none' }, S.busy ? 'Đang nhận dạng, chờ một chút' : 'Không có trên bản vẽ')]));
+  const f = fold(q).replace(/\s+/g, ' '), roles = ['trip', 'close'].filter(r => askedRole(q) === r || f.length > 2 && ['MACH ', 'CUON ', 'CUON DAY '].some(s => (s + (r === 'trip' ? 'CAT' : 'DONG')).startsWith(f))); // đang gõ dở "mạch cắt"
+  sug = [...roles.flatMap(r => coilsFor(S.M, r).slice(0, 6)).map(roleHit), ...search(S.M, q, 40)].slice(0, 12);
+  const L = $('sug'); L.replaceChildren(...(sug.length ? sug.map((o, i) => h('li', { role: 'option', id: 'sug' + i, 'aria-selected': 'false', onpointerdown: e => e.preventDefault(), onclick: () => choose(i) }, h('b', null, o.label || cap(o.what)), h('small', null, o.kind === 'page' ? '' : `tr. ${o.p + 1}${o.at ? ' ' + o.at : ''}`), h('span', null, o.role ? `${o.what}, ${o.role === 'close' ? 'mạch đóng' : 'mạch cắt'} máy cắt` : o.what))) : [h('li', { cls: 'none' }, S.busy ? 'Đang nhận dạng, chờ một chút' : 'Không có trên bản vẽ')]));
   L.hidden = false; $('q').setAttribute('aria-expanded', 'true');
 }
 function hideSug() { $('sug').hidden = true; $('q').setAttribute('aria-expanded', 'false'); $('q').removeAttribute('aria-activedescendant'); act = -1; }
-function choose(i) { const o = sug[i]; if (!o) return; S.q = $('q').value = o.label; hideSug(); $('q').blur(); $('clear').hidden = false; const same = search(S.M, o.label).filter(z => z.exact); S.hits = same.length > 1 ? same.slice(0, 40) : []; stopTool(); pick(o, { fresh: true }); openSheet(false); }
+function choose(i) { const o = sug[i]; if (!o) return; D.leave(); S.draw = null; if (o.role && !o.label) { $('q').blur(); return go(o.role === 'close' ? 'mạch đóng' : 'mạch cắt'); } S.q = $('q').value = o.label; hideSug(); $('q').blur(); $('clear').hidden = false; const same = search(S.M, o.label).filter(z => z.exact); S.hits = same.length > 1 ? same.slice(0, 40) : []; stopTool(); pick(o, { fresh: true }); openSheet(false); }
 function move(d) { const n = sug.length; if ($('sug').hidden || !n) return suggest(); act = (act + d + n) % n; [...$('sug').children].forEach((e, i) => { e.classList.toggle('on', i === act); e.setAttribute('aria-selected', String(i === act)); if (i === act) e.scrollIntoView({ block: 'nearest' }); }); $('q').setAttribute('aria-activedescendant', 'sug' + act); }
 
 // ---------------------------------------------------------------- sửa nhận dạng
@@ -563,7 +596,7 @@ function editList() {
 }
 
 async function tap(x, y, at) {
-  if (document.activeElement === $('q')) $('q').blur(); hideSug(); closeMenu();
+  if (document.activeElement === $('q')) $('q').blur(); hideSug(); closeMenu(); if (S.draw?.open) return D.tap(x, y);
   const M = S.M; if (!M) return; const p = S.page, an = M.pages[p]; if (!an) return;
   const tol = Math.max(1.2, Math.min(4, 14 / (an.u * V.t.s)));
   if (!S.tool) {
@@ -636,7 +669,7 @@ async function image(share) {
 async function menu() {
   const m = $('menu'); if (!m.hidden) return closeMenu();
   const docs = await listDocs(), B = (s, f, dis) => h('button', { type: 'button', disabled: dis, onclick: () => { closeMenu(); f(); } }, s), ready = S.M && !S.busy;
-  m.replaceChildren(); put(m, B('Xem các mạch đã nhận ra', () => { S.nets = true; stopTool(); render(); openSheet(false); V.fit(null); V.changed(); }, !ready), B('Sửa nhận dạng', () => { startTool(); openSheet(false); }, !ready), S.doc.pages.length > 1 && B('Chỗ chuyển trang', openLinks, !ready), S.doc.pages.length > 1 && B('Cụm trang theo tủ', groupsDialog, !ready), B('Xoay trang này', turnDialog, !ready),
+  m.replaceChildren(); put(m, B('Xem các mạch đã nhận ra', () => { S.nets = true; stopTool(); render(); openSheet(false); V.fit(null); V.changed(); }, !ready), B('Sửa nhận dạng', () => { startTool(); openSheet(false); }, !ready), S.doc.pages.length > 1 && B('Chỗ chuyển trang', openLinks, !ready), S.doc.pages.length > 1 && B('Cụm trang theo tủ', groupsDialog, !ready), B('Xoay trang này', turnDialog, !ready || S.draw?.open),
     B('Xuất phần sửa tay', async () => { toast(await saveFile('sua-' + S.doc.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\d]+/gu, '-').slice(0, 60) + '.json', new Blob([JSON.stringify({ loai: 'nhi-thu-sua', id: S.doc.id, ten: S.doc.name, edits: S.edits }, null, 1)], { type: 'application/json' }), 'Đã lưu phần sửa tay.')); }, !anyEdit()), B('Nhập phần sửa tay', () => $('fixfile').click(), !ready),
     h('hr'), B('Hướng dẫn', help), B('Bản vẽ mẫu', () => showSample('YT1')),
     docs.length > 0 && h('h2', null, 'Đã mở trên máy này'), docs.slice(0, 12).map(d => h('div', { cls: 'rec' }, h('button', { type: 'button', title: d.name, onclick: async () => { closeMenu(); const f = await getFiles(d.id); if (f) openList(f, d, d.q); else { toast('Máy này không còn giữ file, hãy mở lại.'); $('file').click(); } } }, d.name), h('button', { type: 'button', 'aria-label': 'Xóa ' + d.name + ' khỏi máy này', onclick: async e => { await dropDoc(d.id); if (S.rec?.id === d.id) S.rec = { ...S.rec, id: 'x' }; e.target.closest('.rec').remove(); } }, 'Xóa'))),
@@ -688,8 +721,9 @@ $('q').oninput = suggest; $('q').onfocus = () => { $('q').select(); if ($('q').v
 $('q').onkeydown = e => { if (e.key === 'ArrowDown') { e.preventDefault(); move(1); } else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); } else if (e.key === 'Escape') { hideSug(); $('q').blur(); } };
 $('clear').onclick = () => { $('q').value = ''; $('clear').hidden = true; hideSug(); $('q').focus(); };
 $('pp').onclick = () => { showPage(S.page - 1); inset(); V.fit(null, { ms: 0 }); }; $('px').onclick = () => { showPage(S.page + 1); inset(); V.fit(null, { ms: 0 }); }; $('pn').onclick = pagesDialog;
-$('ret').onclick = () => { const z = S.ret; if (!z) return; S.ret = null; if (S.hit?.kind === 'ref' && S.hit.far && S.hit.p === z.p) { S.hit.far = false; render(); } showPage(z.p); V.t = { ...z.t }; V.fitted = false; V.anim = null; V.changed(); };
-$('over').addEventListener('pointermove', e => { if (e.pointerType !== 'mouse' || e.buttons || !S.M) return; const b = $('over').getBoundingClientRect(), X = e.clientX - b.left, Y = e.clientY - b.top, [x, y] = V.toPage(X, Y); $('over').classList.toggle('hot', !S.tool && (S.pills.some(({ box: q }) => X > q[0] && X < q[2] && Y > q[1] && Y < q[3]) || !!refAt(S.M, S.page, x, y, 0.35))); });
+$('draw').onclick = () => D.draw();
+$('ret').onclick = () => { const z = S.ret; if (S.draw?.open) return D.close(); if (S.draw && (!z || z.p === S.page)) return D.resume(); if (!z) return; S.ret = null; if (S.hit?.kind === 'ref' && S.hit.far && S.hit.p === z.p) { S.hit.far = false; render(); } showPage(z.p); V.t = { ...z.t }; V.fitted = false; V.anim = null; V.changed(); };
+$('over').addEventListener('pointermove', e => { if (e.pointerType !== 'mouse' || e.buttons || !S.M) return; const b = $('over').getBoundingClientRect(), X = e.clientX - b.left, Y = e.clientY - b.top, [x, y] = V.toPage(X, Y); if (S.draw?.open) { $('over').classList.toggle('hot', !!D.hitAt(x, y)); return; } $('over').classList.toggle('hot', !S.tool && (S.pills.some(({ box: q }) => X > q[0] && X < q[2] && Y > q[1] && Y < q[3]) || !!refAt(S.M, S.page, x, y, 0.35))); });
 $('zi').onclick = () => V.zoom(1.5); $('zo').onclick = () => V.zoom(1 / 1.5); $('zf').onclick = () => { inset(); V.fit(null); };
 $('prev').onclick = () => walk(-1); $('next').onclick = () => walk(1); $('now').onclick = () => (narrow.matches ? openSheet(!$('panel').classList.contains('open')) : overview());
 { const g = $('grip'); let y0 = null; g.onpointerdown = e => { y0 = e.clientY; g.setPointerCapture(e.pointerId); }; g.onpointerup = e => { const d = e.clientY - y0; openSheet(Math.abs(d) > 18 ? d < 0 : !$('panel').classList.contains('open')); }; g.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet(!$('panel').classList.contains('open')); } }; g.style.touchAction = 'none'; }
@@ -697,7 +731,7 @@ document.addEventListener('click', e => { if (!$('menu').hidden && !$('menu').co
 document.addEventListener('keydown', e => {
   if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || $('dlg').open || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
-  if (k === '/') { e.preventDefault(); $('q').focus(); } else if (k === 'ArrowRight') walk(1); else if (k === 'ArrowLeft') walk(-1); else if (k === '+' || k === '=') V.zoom(1.4); else if (k === '-') V.zoom(1 / 1.4); else if (k === '0') { inset(); V.fit(null); } else if (k === 'PageDown') $('px').click(); else if (k === 'PageUp') $('pp').click(); else if (k === 'Escape') { closeMenu(); if (S.tool) { stopTool(); render(); V.changed(); } else openSheet(false); } else return;
+  if (k === '/') { e.preventDefault(); $('q').focus(); } else if (k === 'ArrowRight') walk(1); else if (k === 'ArrowLeft') walk(-1); else if (k === '+' || k === '=') V.zoom(1.4); else if (k === '-') V.zoom(1 / 1.4); else if (k === '0') { inset(); V.fit(null); } else if (k === 'PageDown') $('px').click(); else if (k === 'PageUp') $('pp').click(); else if (k === 'Escape') { closeMenu(); if (S.draw?.open) D.close(); else if (S.tool) { stopTool(); render(); V.changed(); } else openSheet(false); } else return;
 });
 addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); $('drop').hidden = false; } });
 addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').hidden = true; });

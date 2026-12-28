@@ -758,16 +758,18 @@ function dashFrames(rects, dashed, u) {
   const out = rects.filter(r => r.dash).map(r => r.box);
   const runs = { h: [], v: [] };
   for (const o of ['h', 'v']) {
-    const a = dashed.filter(s => s.o === o).map(s => (o === 'h' ? { c: (s.y1 + s.y2) / 2, a: Math.min(s.x1, s.x2), b: Math.max(s.x1, s.x2) } : { c: (s.x1 + s.x2) / 2, a: Math.min(s.y1, s.y2), b: Math.max(s.y1, s.y2) })).sort((p, q) => p.c - q.c || p.a - q.a);
-    for (const s of a) { const l = runs[o].findLast(r => Math.abs(r.c - s.c) < 0.12 * u && s.a - r.b < 2.5 * u && s.a >= r.a - 0.1 * u); if (l) l.b = Math.max(l.b, s.b); else runs[o].push({ ...s }); }
+    const a = dashed.filter(s => s.o === o).map(s => (o === 'h' ? { c: (s.y1 + s.y2) / 2, a: Math.min(s.x1, s.x2), b: Math.max(s.x1, s.x2) } : { c: (s.x1 + s.x2) / 2, a: Math.min(s.y1, s.y2), b: Math.max(s.y1, s.y2) })).sort((p, q) => p.c - q.c);
+    a.forEach((s, i) => { s.k = i && s.c - a[i - 1].c < 0.05 * u ? a[i - 1].k : i; }); a.sort((p, q) => p.k - q.k || p.a - q.a); // cùng một cạnh nhưng tọa độ lệch nhau vài phần nghìn
+    for (const s of a) { const l = runs[o].findLast(r => Math.abs(r.c - s.c) < 0.12 * u && s.a - r.b < 2.5 * u && s.a >= r.a - 0.1 * u); if (l) { l.gap = Math.max(l.gap, s.a - l.b); l.len = Math.max(l.len, s.b - s.a); l.n++; l.b = Math.max(l.b, s.b); } else runs[o].push({ ...s, gap: 0, len: s.b - s.a, n: 1 }); }
     runs[o] = runs[o].filter(r => r.b - r.a > 3 * u);
   }
   if (runs.h.length * runs.h.length * runs.v.length > 4e6) return out;
-  const near = (x, y) => Math.abs(x - y) < 1.2 * u;
+  // nét đứt tách thành nhiều đoạn rời: đoạn gập ở góc khung có thể đã mất, cạnh hụt đi tới một gạch và một khe
+  const near = (x, y, ...l) => Math.abs(x - y) < 1.2 * u + Math.max(...l.map(r => (r.n > 2 ? Math.min(2.4 * u, r.gap + r.len) : 0)));
   for (let i = 0; i < runs.h.length; i++) for (let j = i + 1; j < runs.h.length; j++) {
     const p = runs.h[i], q = runs.h[j], t = Math.min(p.c, q.c), b = Math.max(p.c, q.c);
-    if (!near(p.a, q.a) || !near(p.b, q.b) || b - t < 3 * u) continue;
-    if (runs.v.some(v => near(v.c, p.a) && near(v.a, t) && near(v.b, b)) && runs.v.some(v => near(v.c, p.b) && near(v.a, t) && near(v.b, b))) out.push([p.a, t, p.b, b]);
+    if (!near(p.a, q.a, p, q) || !near(p.b, q.b, p, q) || b - t < 3 * u) continue;
+    const side = x => runs.v.filter(v => near(v.c, x, p, q) && near(v.a, t, v) && near(v.b, b, v)).sort((v, w) => Math.abs(v.c - x) - Math.abs(w.c - x))[0], l = side(Math.min(p.a, q.a)), r = side(Math.max(p.b, q.b)); if (l && r && l !== r) out.push([l.c, t, r.c, b]);
   }
   return out;
 }

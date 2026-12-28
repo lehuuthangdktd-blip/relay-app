@@ -1,6 +1,8 @@
 // Vẽ trang có cấu trúc thô (DXF, bản vẽ mẫu) lên canvas, và vẽ lớp đánh dấu đường mạch.
 import { hyp } from '../core/geom.js';
 import { refBox } from '../core/model.js';
+import { INKS } from '../core/ink.js';
+import { CAP } from '../core/font-data.js';
 
 export const INK = { feed: '#e6261f', back: '#0a5cff', other: '#f29a96', warn: '#ffb400', dark: '#0b0b0c', page: '#6d28d9' };
 
@@ -9,31 +11,31 @@ function compile(raw) {
   const g = new Map();
   for (const p of raw.paths) {
     if (p.pts.length < 2) continue;
-    const k = `${p.fill ? 1 : 0}|${p.stroke ? Math.round((p.lw || 0) * 20) / 20 : ''}|${p.dash ? 1 : 0}`;
-    let o = g.get(k); if (!o) g.set(k, (o = { path: new Path2D(), fill: p.fill, stroke: p.stroke, lw: p.lw || 0, dash: p.dash }));
+    const k = `${p.fill ? 1 : 0}|${p.stroke ? Math.round((p.lw || 0) * 20) / 20 : ''}|${p.dash ? 1 : 0}|${p.c || ''}`;
+    let o = g.get(k); if (!o) g.set(k, (o = { path: new Path2D(), fill: p.fill, stroke: p.stroke, lw: p.lw || 0, dash: p.dash, c: INKS[p.c] || '#111' }));
     p.pts.forEach(([x, y], i) => (i ? o.path.lineTo(x, y) : o.path.moveTo(x, y)));
     if (p.closed) o.path.closePath();
   }
   return [...g.values()];
 }
 
-/** t: { s, x, y } là phép biến đổi từ đơn vị bản vẽ sang điểm ảnh của canvas. */
+/** t: { s, x, y } là phép biến đổi từ đơn vị bản vẽ sang điểm ảnh của canvas. raw.face: sơ đồ trích, có màu và dùng phông của ứng dụng. */
 export function paintRaw(ctx, raw, t) {
   raw._c ||= compile(raw);
   ctx.save();
   ctx.setTransform(t.s, 0, 0, t.s, t.x, t.y);
-  ctx.strokeStyle = ctx.fillStyle = '#111'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const q = raw.w / 420;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const q = raw.w / 420, dash = raw.face ? [1.6, 1.1] : [3 * q, 2 * q], cap = raw.face ? CAP / 1000 : 0.716;
   for (const g of raw._c) {
-    if (g.fill) ctx.fill(g.path, 'evenodd');
-    if (g.stroke) { ctx.lineWidth = Math.max(g.lw, 0.9 / t.s); ctx.setLineDash(g.dash ? [3 * q, 2 * q] : []); ctx.stroke(g.path); }
+    ctx.strokeStyle = ctx.fillStyle = g.c; if (g.fill) ctx.fill(g.path, 'evenodd');
+    if (g.stroke) { ctx.lineWidth = Math.max(g.lw, 0.9 / t.s); ctx.setLineDash(g.dash ? dash : []); ctx.stroke(g.path); }
   }
   ctx.setLineDash([]); ctx.textBaseline = 'alphabetic';
   for (const m of raw.texts) {
     const px = m.h * t.s;
     if (px < 1.6) continue;
-    const c = Math.cos(m.ang) * t.s, s = Math.sin(m.ang) * t.s, size = m.h / 0.716;
-    ctx.font = '100px Arial, "Liberation Sans", sans-serif';
+    const c = Math.cos(m.ang) * t.s, s = Math.sin(m.ang) * t.s, size = m.h / cap;
+    ctx.fillStyle = INKS[m.c] || '#111'; ctx.font = raw.face ? `${m.b ? 600 : 400} 100px "Be Vietnam Pro", Arial, sans-serif` : '100px Arial, "Liberation Sans", sans-serif';
     m._w ||= ctx.measureText(m.s).width / 100 || 1;
     const k = m.w / (m._w * size); // ép vừa bề rộng chữ trong file
     ctx.setTransform(c * k * size / 100, s * k * size / 100, -s * size / 100, c * size / 100, m.x * t.s + t.x, m.y * t.s + t.y);

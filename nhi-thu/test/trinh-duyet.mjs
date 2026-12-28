@@ -1,11 +1,12 @@
 // Thử ứng dụng đã dựng (index.html) trên Chromium thật: máy tính và điện thoại.
-// Chạy: node test/trinh-duyet.mjs   (cần Playwright)
+// Chạy: node test/trinh-duyet.mjs [tên bài thử, ví dụ 'sơ đồ trích|điện thoại']   (cần Playwright)
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { warp } from '../src/core/flat.js';
 import { dxfOf } from './chung.mjs';
 import { sheetsOf } from './kieu-trang.mjs';
@@ -238,6 +239,56 @@ const T = {
     const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Lưu ảnh' }).click()]); assert.equal(d.suggestedFilename(), 'mach-yt1.png'); assert.ok(readFileSync(await d.path()).length > 40000);
     return p;
   },
+  async 'sơ đồ trích: gõ "mạch cắt", vẽ tờ mới, chạm thiết bị để về bản vẽ gốc rồi quay lại'() {
+    let first;
+    for (const phone of [false, true]) {
+      const p = await open(phone ? { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : {}); p.phone = phone; first ||= p; await load(p, 'ban-ve-mau.pdf');
+      const press = l => (phone ? l.tap() : l.click()), drawn = () => p.evaluate(() => { const D = nhiThu.S.draw; return D ? [D.open, D.name, D.R.size, D.G.parts.length, nhiThu.V.page === D.page] : null; });
+      await p.fill('#q', 'mạch c'); assert.match(await p.locator('#sug li').first().innerText(), /^YT1\s+tr\. 1 E5\s+cuộn cắt/); await find(p, 'mạch cắt'); assert.equal((await feeds(p)).length, 3); assert.equal(await p.evaluate(() => nhiThu.S.hit.label), 'YT1');
+      await press(phone ? p.locator('#draw') : p.locator('.main.draw')); await still(p); assert.deepEqual(await drawn(), [true, 'YT1', 'A3', 21, true]); assert.equal(await p.locator('#pager').isVisible(), false); assert.equal(await p.locator('#draw').isVisible(), false);
+      if (phone) { await p.tap('#now'); await still(p); } const b = await says(p, '#body'); for (const r of [/Từ \+110VDC đến cuộn cắt YT1, về -110VDC/, /1QF +1-2\s+áp tô mát \(CB\), phải đang đóng\s+tờ 1, ô A1/, /F21 BO1 +21-22\s+tiếp điểm rơ le/, /52a +13-14\s+tiếp điểm phụ máy cắt/, /Vẽ kèm mạch cuộn của K2/, /đo kiểm tra không còn điện/]) assert.match(b, r); if (phone) { await p.tap('#now'); await still(p); }
+      /** Chạm thiết bị trên tờ mới: phải mở đúng trang có nó, thiết bị nằm trong khung nhìn. */
+      const visit = async (tag, pin, page0) => {
+        const z = await p.evaluate(([tag, pin]) => { const b = nhiThu.S.draw.R.hot.find(z => z.mid && z.q.tag === tag && (!pin || z.q.pins.includes(pin))).mid, t = nhiThu.V.t; return [b[0] * t.s + t.x, b[1] * t.s + t.y]; }, [tag, pin]), o = await p.locator('#over').boundingBox();
+        if (phone) await p.touchscreen.tap(o.x + z[0], o.y + z[1]); else await p.mouse.click(o.x + z[0], o.y + z[1]); await still(p); assert.equal(await page(p), page0, tag);
+        const v = await p.evaluate(tag => { const S = nhiThu.S, b = S.spot.box, t = nhiThu.V.t, e = S.M.els.find(e => e.tag === tag && e.p === S.page && e.box[0] >= b[0] && e.box[2] <= b[2] && e.box[1] >= b[1] && e.box[3] <= b[3]); return [!!e, (b[0] + b[2]) / 2 * t.s + t.x, (b[1] + b[3]) / 2 * t.s + t.y, nhiThu.V.W, nhiThu.V.H]; }, tag); assert.ok(v[0] && v[1] > 0 && v[1] < v[3] && v[2] > 0 && v[2] < v[4], `${tag}: phải thấy trên bản vẽ gốc`);
+        assert.equal((await says(p, '#ret')).trim(), 'Về sơ đồ trích YT1'); await press(p.locator('#ret')); await still(p); assert.equal((await drawn())[0], true); assert.equal(await p.evaluate(() => nhiThu.S.draw.on.q.tag), tag); assert.equal(await p.evaluate(() => nhiThu.S.hit.label), 'YT1');
+      };
+      await visit('1QF', '1', 0); await visit('BO1', '21', 1); await visit('1QF', '4', 0); await visit('K2', 'A1', 1); await visit('YT1', '', 0);
+      // chạm đúng một dòng trong bảng cũng tới thiết bị; chạm chỗ trống thì nhắc cách dùng
+      const row = await p.evaluate(() => { const b = nhiThu.S.draw.R.hot.find(z => !z.mid && z.q?.tag === 'DO2').box, t = nhiThu.V.t; return [(b[0] + b[2]) / 2 * t.s + t.x, (b[1] + b[3]) / 2 * t.s + t.y]; }), o = await p.locator('#over').boundingBox(); if (phone) await p.touchscreen.tap(o.x + row[0], o.y + row[1]); else await p.mouse.click(o.x + row[0], o.y + row[1]); await still(p); assert.equal(await page(p), 1); await press(p.locator('#ret')); await still(p);
+      await press(p.locator('#ret')); await still(p); assert.equal(await drawn(), null); assert.equal(await page(p), 0); assert.equal(await p.locator('#ret').isVisible(), false); assert.equal((await feeds(p)).length, 3); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), phone ? 360 : 1280);
+      if (phone) { assert.deepEqual(p.errs, []); assert.deepEqual(p.net, []); await p.ctx.close(); }
+    }
+    return first;
+  },
+  async 'sơ đồ trích: tải PDF, DXF, ảnh; mở lại hai file đó vẫn dò ra đúng mạch'() {
+    const p = await open(), dir = mkdtempSync(join(tmpdir(), 'nt-')), save = async s => { const [d] = await Promise.all([p.waitForEvent('download'), p.locator('#body').getByRole('button', { name: s, exact: true }).click()]), f = join(dir, d.suggestedFilename()); await d.saveAs(f); return [d.suggestedFilename(), f]; };
+    const names = l => l.map(s => s.split(' > ').filter(x => !/^tr\d/.test(x)).join(' > ')).sort(); await find(p, 'YT1'); const want = names(await feeds(p)); await p.locator('.main.draw').click(); await still(p);
+    const pdf = await save('Tải PDF'), dxf = await save('Tải DXF'), png = await save('Lưu ảnh'); assert.deepEqual([pdf[0], dxf[0], png[0]], ['so-do-trich-yt1.pdf', 'so-do-trich-yt1.dxf', 'so-do-trich-yt1.png']);
+    const u8 = readFileSync(png[1]); assert.ok(u8.readUInt32BE(16) > 3000 && u8.readUInt32BE(20) > 2000, 'ảnh phải đủ nét để in'); assert.match(readFileSync(pdf[1], 'latin1').slice(0, 8), /^%PDF-1\./);
+    for (const [n, f] of [pdf, dxf]) { await load(p, f); await find(p, 'YT1'); const got = names(await feeds(p)); assert.equal(got.length, 3, n); assert.deepEqual(got.map(s => s.replace(/F21 (?=BO1)/, '')), want.map(s => s.replace(/F21 (?=BO1)/, '')), n); await find(p, 'mạch cắt'); assert.equal(await p.evaluate(() => nhiThu.S.hit.label), 'YT1', n); }
+    // trong khung của claude.ai không lưu được đuôi .dxf nên phải bọc trong ZIP
+    await p.addInitScript(() => { const saved = []; window.__saved = saved; window.claude = { use: async n => (n === 'downloads' ? { save: async r => { saved.push([r.filename, [...new Uint8Array(await r.data.arrayBuffer())]]); return { status: 'saved' }; } } : null) }; }); await p.reload(); await p.waitForFunction(() => globalThis.nhiThu?.S.doc && !nhiThu.S.busy); await find(p, 'YT1'); await p.locator('.main.draw').click(); await still(p);
+    await p.getByRole('button', { name: 'Tải DXF' }).click(); await p.waitForFunction(() => window.__saved.length); assert.match(await says(p, '#toast'), /giải nén/); const [[zn, zb]] = await p.evaluate(() => window.__saved); assert.equal(zn, 'so-do-trich-yt1.zip'); const Z = Buffer.from(zb), nl = Z.readUInt16LE(26), size = Z.readUInt32LE(22); assert.equal(Z.toString('latin1', 0, 2), 'PK'); assert.equal(Z.toString('utf8', 30, 30 + nl), 'so-do-trich-yt1.dxf'); assert.equal(crc32(Z.subarray(30 + nl, 30 + nl + size)), Z.readUInt32LE(14)); assert.match(Z.toString('latin1', 30 + nl + size - 6, 30 + nl + size), /EOF/);
+    return p;
+  },
+  async 'sơ đồ trích: tiêu đề, mạch cuộn rơ le, sửa nhận dạng thì vẽ lại, chỗ không vẽ được thì báo rõ'() {
+    const p = await open(); await load(p, 'ban-ve-mau.pdf'); const tags = () => p.evaluate(() => nhiThu.S.draw.G.parts.map(q => q.tag)), title = () => p.evaluate(() => nhiThu.S.draw.R.texts.filter(t => t.h === 4 && t.b).map(t => t.s)[0]);
+    // mở file là có sẵn nút mạch cắt, mạch đóng
+    await p.locator('#body').getByRole('button', { name: /^Mạch đóng YC/ }).click(); await still(p); assert.equal(await title(), 'SƠ ĐỒ TRÍCH MẠCH ĐÓNG YC'); assert.ok((await tags()).includes('LS1')); assert.match(await says(p, '#body'), /LS1 +13-14\s+công tắc hành trình/);
+    await p.fill('#dt', 'Mạch đóng máy cắt 471'); await p.keyboard.press('Enter'); await p.waitForTimeout(150); assert.equal(await title(), 'Mạch đóng máy cắt 471'); const full = (await tags()).length; await p.click('#dr'); await still(p); assert.ok((await tags()).length < full); assert.equal((await tags()).includes('DO1'), false); assert.equal(await title(), 'Mạch đóng máy cắt 471'); await p.click('#dr'); await still(p); assert.equal((await tags()).length, full);
+    await p.fill('#dt', ''); await p.keyboard.press('Enter'); await p.waitForTimeout(150); assert.equal(await title(), 'SƠ ĐỒ TRÍCH MẠCH ĐÓNG YC'); await p.fill('#dt', 'Tủ 471'); await p.keyboard.press('Enter');
+    // từ tờ mới sang bản vẽ gốc, cắt dây sai rồi quay lại: tờ mới được vẽ lại, giữ tiêu đề
+    await p.locator('.run li button').filter({ hasText: 'SB1' }).click(); await still(p); await p.click('#more'); await p.getByRole('button', { name: 'Sửa nhận dạng' }).click(); await p.locator('#tools').getByRole('button', { name: 'Cắt dây', exact: true }).click();
+    const q = await p.evaluate(() => { const M = nhiThu.S.M, e = M.els.find(e => e.tag === 'SB1'), n = e.pins.map(q => M.nodes[q.n]).sort((a, b) => b.y - a.y)[0]; return [n.x, n.y + 3]; }); await p.mouse.click(...(await at(p, ...q))); await p.waitForTimeout(150); assert.equal(await p.evaluate(() => nhiThu.S.edits.cuts.length), 1); await p.locator('#tools').getByRole('button', { name: 'Xong' }).click(); await p.locator('#ret').click(); await still(p);
+    assert.match(await says(p, '#toast'), /vẽ lại theo phần vừa sửa/); assert.equal((await tags()).includes('SB1'), false); assert.equal(await title(), 'Tủ 471'); await p.keyboard.press('Escape'); await still(p); assert.equal(await p.evaluate(() => nhiThu.S.draw), null);
+    // vị trí nằm ngay tại nguồn; mở tờ mới rồi gõ vị trí khác; bản vẽ không ghi cuộn nào là cuộn cắt
+    await find(p, '+110VDC'); await p.locator('.main.draw').click(); assert.match(await says(p, '#toast'), /nằm ngay tại nguồn/); assert.equal(await p.evaluate(() => nhiThu.S.draw), null);
+    await find(p, 'H1'); await p.locator('.main.draw').click(); await still(p); assert.equal(await title(), 'SƠ ĐỒ TRÍCH MẠCH H1'); await find(p, 'YT1'); await still(p); assert.equal(await p.evaluate(() => nhiThu.S.draw), null); assert.equal(await p.evaluate(() => nhiThu.V.page === nhiThu.S.doc.pages[nhiThu.S.page]), true); assert.equal((await feeds(p)).length, 3);
+    await p.evaluate(() => { const S = nhiThu.S, e = S.M.els.find(e => e.tag === 'YT1'); for (const t of S.M.pages[e.p].texts) t.s = t.s.replace(/[A-Za-zÀ-ỹĐđ]{2,}/g, 'x'); for (const e of S.M.els) if (/^Y/.test(e.tag || '')) e.tag = e.full = 'M' + e.id; }); await find(p, 'mạch cắt'); assert.match(await says(p, '#body'), /Chưa rõ đâu là cuộn cắt[\s\S]*Các cuộn dây có trên bản vẽ[\s\S]*K1/);
+    return p;
+  },
   async 'chạm vào dây trên bản vẽ, gõ sai tên, file hỏng'() {
     const p = await open(), q = await p.evaluate(() => { const e = nhiThu.S.M.els.find(e => e.tag === 'YC'); return [(e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2]; });
     await p.click('#zf'); await still(p); await p.mouse.click(...(await at(p, ...q))); await p.waitForTimeout(200); assert.equal(await p.inputValue('#q'), 'YC'); assert.equal((await feeds(p)).length, 2);
@@ -269,6 +320,6 @@ const T = {
   },
 };
 
-const jobs = Object.entries(T).filter(([n]) => !only || n.includes(only)), run = async () => { for (let j; (j = jobs.shift());) { const t = Date.now(); try { const p = await j[1](); assert.deepEqual(p.errs, [], 'lỗi trong trang'); assert.deepEqual(p.net, [], 'có gọi mạng'); await p.ctx.close(); ok++; console.log(`đạt    ${j[0]} (${Date.now() - t} ms)`); } catch (e) { bad.push(j[0]); console.log(`HỎNG   ${j[0]}\n       ${String(e.stack || e).split('\n').slice(0, 9).join('\n       ')}`); } } };
+const jobs = Object.entries(T).filter(([n]) => !only || new RegExp(only).test(n)), run = async () => { for (let j; (j = jobs.shift());) { const t = Date.now(); try { const p = await j[1](); assert.deepEqual(p.errs, [], 'lỗi trong trang'); assert.deepEqual(p.net, [], 'có gọi mạng'); await p.ctx.close(); ok++; console.log(`đạt    ${j[0]} (${Date.now() - t} ms)`); } catch (e) { bad.push(j[0]); console.log(`HỎNG   ${j[0]}\n       ${String(e.stack || e).split('\n').slice(0, 9).join('\n       ')}`); } } };
 await Promise.all([run(), run()]);
 await browser.close(); srv.close(); console.log(`${ok} đạt, ${bad.length} hỏng`); process.exit(bad.length ? 1 : 0);
