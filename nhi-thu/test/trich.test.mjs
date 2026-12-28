@@ -74,6 +74,13 @@ test('tờ mới đọc được: không chữ nào đè lên chữ khác, lên 
   for (const [k, M, G] of l) { const R = sheet(M, G); assert.deepEqual(messy(R), [], k); assert.ok(!R.texts.some(t => /[\u2013\u2014]/.test(t.s)), k); assert.ok(R.size, `${k}: phải vừa một khổ giấy chuẩn`); }
 });
 
+test('số chân không thấy trên bản vẽ gốc: tờ mới ghi dấu ? và nhắc xem lại, không để trống như thể đã đủ', () => {
+  const full = got(fromSample(), 'YT1'), all = S => S.texts.map(t => t.s); assert.ok(!all(sheet(full.M, full.G)).some(s => s.includes('?')), 'đủ số chân thì không có dấu ?');
+  const raws = structuredClone(fromSample()), p = raws.findIndex(r => r.texts.some(t => t.s === 'SB2')), at = raws[p].texts.find(t => t.s === 'SB2'), near = raws[p].texts.filter(t => t.s === '14').sort((a, b) => Math.hypot(a.x - at.x, a.y - at.y) - Math.hypot(b.x - at.x, b.y - at.y))[0];
+  raws[p].texts = raws[p].texts.filter(t => t !== near); const { M, G } = got(raws, 'YT1'), l = all(sheet(M, G));
+  assert.ok(l.includes('13-?'), 'cột Chân'); assert.ok(l.includes('?'), 'trên hình'); assert.match(l.join(' '), /Dấu \? là số chân không thấy trên bản vẽ gốc hoặc máy chưa đọc được: SB2\. Phải xem lại bản gốc\./);
+});
+
 test('mỗi thiết bị trên tờ mới có đúng một dòng trong bảng đối chiếu và chạm vào thì biết chỗ trên bản vẽ gốc', () => {
   const { M, G } = got(fromSample(), 'YT1'), R = sheet(M, G); for (const q of G.parts) { const z = R.hot.filter(z => z.q === q); assert.ok(z.length >= 2, `${nameOf(q)}: phải chạm được ở cả sơ đồ lẫn bảng`); assert.ok(q.places.length, nameOf(q)); }
   const said = R.texts.map(t => t.s).join(' '); for (const s of ['Đối chiếu tại tủ', 'cuộn cắt', '+110VDC', '-110VDC', 'đo kiểm tra không còn điện', 'còn cấp cho các mạch khác, không vẽ ở đây']) assert.ok(said.includes(s), s);

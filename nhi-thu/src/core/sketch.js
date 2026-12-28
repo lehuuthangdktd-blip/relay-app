@@ -37,7 +37,9 @@ export function headOf(M, G) {
 const placesOf = (M, q) => q.places.slice(0, 2).map(z => placeName(M, z)).join('; ') + (q.places.length > 2 ? '...' : '');
 /** Tên đầy đủ của một phần tử: kèm tên thiết bị chứa nó, ví dụ "F21 BO1". */
 export const nameOf = q => (q.zone && !q.tag.startsWith(q.zone) ? q.zone + ' ' : '') + q.tag;
-const pinsOf = q => { const [a, b] = q.flip ? [q.pins[1], q.pins[0]] : q.pins, t = q.tag; return [a, b].map(p => (p && t.endsWith(':' + p) ? '' : p)); };
+/** Thiết bị hai chân mà bản vẽ gốc chỉ cho thấy một số chân: chỗ thiếu ghi dấu hỏi, vì để trống thì người đọc tưởng là đủ. */
+const TWO = new Set(['contact', 'mcb', 'limit', 'button', 'switch', 'fuse', 'coil']), half = q => TWO.has(q.style) && !q.pins[0] !== !q.pins[1];
+const pinsOf = q => { const [a, b] = q.flip ? [q.pins[1], q.pins[0]] : q.pins, t = q.tag; return [a, b].map(p => (!p ? (half(q) ? '?' : '') : t.endsWith(':' + p) ? '' : p)); };
 
 // ---------------------------------------------------------------- xếp cột
 
@@ -190,7 +192,7 @@ function circuit(M, G, wide = 0) {
       if (!i && p.in.length + p.out.length < 3 && !p.src.length) { const z = wiresOf(p, skip); if (z) I.text(z, x + 1.6, y + 3, { h: 2, b: true, c: col }); }
       symbol(I, q, x, v); q.x = x; q.y = v; y = v + r;
       const P = pinsOf(q), side = q.contact === 'NC' ? -1 : 1, al = side < 0 ? 'r' : 'l', o = q.style === 'lamp' || q.style === 'motor' ? [v - r - 0.3, v + r + 2] : OUT.has(q.style) ? [v - r - 0.7, v + r + 2.4] : [v - r + 1.7, v + r + 0.2];
-      P.forEach((t, j) => t && I.text(t, x + side * (q.style === 'mcb' && !j ? 1.9 : q.style === 'fuse' ? 2.1 : 1.3), o[j], { h: 1.8, a: al }));
+      P.forEach((t, j) => t && I.text(t, x + side * (q.style === 'mcb' && !j ? 1.9 : q.style === 'fuse' ? 2.1 : 1.3), o[j], { h: 1.8, a: al, c: t === '?' ? 'warnt' : undefined }));
       const off = sideOf(q), T = q.txt, H = tallOf(T); let yy = v - H / 2; for (const t of T) { yy += t.h; I.text(t.s, x - off, yy, { h: t.h, b: t.b, a: 'r', c: t.c }); yy += 1.3; }
       hot.push({ box: [x - Math.max(off + 2, ...T.map(t => off + textWidth(t.s, t.h, t.b))), v - Math.max(r, H / 2) - 0.6, x + 7, v + Math.max(r, H / 2) + 0.6], mid: [x, v], q });
     });
@@ -222,7 +224,7 @@ function table(M, C) {
 function drawTable(I, T, rows, x, y, hot, k) {
   const X = T.w.reduce((a, v) => [...a, a.at(-1) + v * k], [x]), r = ROW * k, h = H1 * k, n = T.w.length, end = y + r * (rows.length + 1);
   T.head.forEach((s, i) => T.w[i] && I.text(s, X[i] + 1.5 * k, y + 3.6 * k, { h, b: true }));
-  rows.forEach((q, j) => { const v = y + r * (j + 1); q.t.forEach((s, i) => T.w[i] && I.text(clip(s, h, (T.w[i] - 2.4) * k, i === 1), X[i] + 1.5 * k, v + 3.6 * k, { h, b: i === 1, c: i === 6 ? NAVY : i === 5 && s === 'cần kiểm tra' ? 'warnt' : undefined })); hot.push({ box: [x, v, X[n], v + r], q: q.q }); });
+  rows.forEach((q, j) => { const v = y + r * (j + 1); q.t.forEach((s, i) => T.w[i] && I.text(clip(s, h, (T.w[i] - 2.4) * k, i === 1), X[i] + 1.5 * k, v + 3.6 * k, { h, b: i === 1, c: i === 6 ? NAVY : (i === 5 && s === 'cần kiểm tra') || (i === 3 && s.includes('?')) ? 'warnt' : undefined })); hot.push({ box: [x, v, X[n], v + r], q: q.q }); });
   for (let j = 0; j <= rows.length + 1; j++) { const same = j > 1 && j <= rows.length && rows[j - 1].t[0] === rows[j - 2].t[0]; I.line(x, y + r * j, X[n], y + r * j, { lw: same ? 0.12 : 0.3, frame: true }); }
   X.forEach((v, i) => (i === 0 || i === n || T.w[i - 1]) && I.line(v, y, v, end, { lw: i === 0 || i === n ? 0.3 : 0.12, frame: true }));
 }
@@ -240,6 +242,7 @@ function remarks(M, G, lost = []) {
   const by = f => { const m = new Map(); for (const q of G.parts) { const v = f(q); if (v) m.set(q.tag, v); } return [...m]; };
   for (const [tag, z] of by(q => q.far)) N.push(`${tag}: có cuộn cùng tên ở ${placeName(M, z)}, chưa chắc cùng một rơ le nên không vẽ.`);
   const alone = by(q => q.alone).map(([tag]) => tag); if (alone.length) N.push(`Không thấy cuộn của ${alone.join(', ')} trong bản vẽ đã mở.`);
+  const miss = [...new Set(G.parts.filter(half).map(q => nameOf(q) || q.name))]; if (miss.length) N.push(`Dấu ? là số chân không thấy trên bản vẽ gốc hoặc máy chưa đọc được: ${miss.slice(0, 8).join(', ')}${miss.length > 8 ? ` và ${miss.length - 8} thiết bị khác` : ''}. Phải xem lại bản gốc.`);
   const soft = [...G.parts, ...G.marks].filter(q => q.soft || q.guess).length; if (soft) N.push(`${soft} chỗ màu vàng là suy luận, bản vẽ gốc không thể hiện rõ.`);
   N.push('Dây đỏ: phía nguồn cấp. Dây xanh: phía đường về. Tiếp điểm vẽ theo trạng thái trên bản vẽ gốc.'); return N;
 }

@@ -61,6 +61,7 @@ Gom một mạch nằm rải trên nhiều tờ vào một tờ mới. Ví dụ 
 | Bảng thiết bị | Theo thứ tự mạch đi qua: chân, số dây, điều kiện để mạch thông. Cột "Đối chiếu" để đánh dấu khi kiểm tra tại tủ |
 | Ghi chú | Dây nào còn đấu tới chỗ khác mà tờ này không vẽ |
 | Màu vàng | Chỗ suy luận, phải kiểm tra trước |
+| Dấu `?` ở số chân | Bản vẽ gốc không ghi hoặc máy chưa đọc được, phải xem lại bản gốc |
 
 Sơ đồ trích lấy hoàn toàn từ bản vẽ gốc, nên bản vẽ gốc sai thì sơ đồ sai theo. Tờ gốc là bản scan hoặc ảnh chụp thì trên tờ mới có dòng nhắc so lại từng thiết bị. Không dùng sơ đồ trích thay cho bản vẽ hoàn công.
 
@@ -183,6 +184,16 @@ Riêng phần sang trang còn được thử trên một bộ 3 tờ tự vẽ, 
 
 Thử thêm trường hợp chỉ mở từ 2 đến 5 tờ bất kỳ trong bộ, với file CAD: 5988/5992 chỗ có đủ hai tờ được nối đúng. Khi tờ đích không được mở, có 9 chỗ bị nối tạm sang tờ khác, đều có đánh dấu vàng. Nên mở cả bộ cùng lúc.
 
+Sơ đồ trích được đo bằng các mạch cắt ngẫu nhiên do máy tính tạo và có đáp án sẵn, mỗi mạch từ 8 đến 58 thiết bị nằm trên 1 đến 6 tờ. Chạy đúng như người dùng làm: mở file, gõ `mạch cắt`, bấm "Vẽ sơ đồ trích". Chỉ tính là đúng khi đủ thiết bị, đúng số chân, đúng chỗ nối và không thừa gì:
+
+| Loại file | Đúng hoàn toàn | Trong đó mạch chưa từng dùng để chỉnh ứng dụng |
+|---|---|---|
+| PDF chữ vẽ bằng nét | 208/208 | 60/60 |
+| Bản scan giả lập 300 dpi | 35/35 | 12/12 |
+| Bản scan giả lập 200 dpi | 21/21 | 8/8 |
+
+Các mạch này chỉ dùng ký hiệu mà ứng dụng đã biết, nên bản vẽ thật có thể cho kết quả thấp hơn. Các bộ bản vẽ công khai không có đáp án cho phần này, mới kiểm tra được là vẽ xong không lỗi ở cả 1719 vị trí.
+
 Bộ 60 tờ chữ vẽ bằng nét mở xong trong khoảng 4 giây, bộ 200 tờ trong khoảng 10 giây trên máy tính thử.
 
 Ảnh scan và ảnh chụp ở trên được tạo bằng máy tính từ file PDF, chưa phải ảnh chụp thật.
@@ -201,7 +212,7 @@ Bộ 60 tờ chữ vẽ bằng nét mở xong trong khoảng 4 giây, bộ 200 t
 - Hai tủ có hàng kẹp trùng tên (cùng là X1): ứng dụng so số dây và cực tính ở các cực chung để biết là một hay hai hàng kẹp. Không có số dây để so thì chỗ nối được đánh dấu vàng.
 - Danh sách hiện tối đa 12 nhánh cấp song song. Sơ đồ trích thì vẽ đủ mọi nhánh.
 - Sơ đồ trích vẽ kèm mạch cuộn của tối đa 8 rơ le. Rơ le khác chỉ ghi cuộn nằm ở tờ nào.
-- Sơ đồ trích từ bản scan có thể thiếu một số chân, ví dụ ghi `K1 33` thay vì `K1 33-34`, và không có cảnh báo riêng cho chỗ đó.
+- Sơ đồ trích từ bản scan có thể sót số chân. Thiếu một trong hai số thì tờ mới ghi dấu `?`, thiếu cả hai thì ô Chân để trống, nên vẫn phải so lại với bản gốc.
 
 ## Bảo mật
 
