@@ -26,8 +26,7 @@ export function describe(e) {
     // KK với cặp chân 5-8, 6-7... là khóa điều khiển kiểu Trung Quốc; KK chân 1-2, 3-4 là áp tô mát
     if (k === 'mcb' && /^\d{0,2}KK\d*$/.test(key(e.tag))) { const [a, b] = e.pins.map(q => +q.name).sort((x, y) => x - y); if (a && b && !(b - a === 1 && a % 2)) return 'khóa điều khiển'; }
     // số chân hai chữ số tận cùng 1-4 (13-14, 21-22...) là tiếp điểm phụ, không phải cực chính của áp tô mát
-    if (k === 'mcb') return e.pins.some(q => /^[1-9][1-4]$/.test(q.name || '')) ? 'tiếp điểm phụ' : 'áp tô mát';
-    if (k === 'fuse') return 'cầu chì';
+    if (k === 'mcb' || k === 'fuse') return e.pins.some(q => /^[1-9][1-4]$/.test(q.name || '')) ? 'tiếp điểm phụ' : k === 'mcb' ? 'áp tô mát' : 'cầu chì';
     if (k === 'switch') return switchName(e.tag);
     return 'tiếp điểm';
   }

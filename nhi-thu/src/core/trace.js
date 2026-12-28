@@ -152,11 +152,15 @@ export function trace(M, target, { branches = 10 } = {}) {
   // đường về không dùng lại phần tử đã đi qua ở đường cấp
   if (F[pick.i].path) {
     const usedEl = new Set([...banEl, ...F[pick.i].path.filter(h => h.e.el !== undefined).map(h => h.e.el)]);
-    const look = banEdge => shortest(M, [{ net: bp.net, n: bp.n }], gb, { banEl: usedEl, side: 'return', banNet: banFor(M, 'return', new Set([bp.net])), banEdge });
+    // và không quay ngược lên các dây phía nguồn: dòng đã xuống tới vị trí thì chỉ đi tiếp xuống cực về
+    // (dây chung với vị trí thì được đi, và chỉ tính tới chỗ phải đoán đầu tiên vì phía trên chỗ đó chưa chắc đã là phía nguồn)
+    const up = F[pick.i].path, one = up.findIndex(h => h.e.el !== undefined && M.els[h.e.el].type !== 'textgap'), odd = up.findIndex(h => h.e.guess), to = (i, j) => up.slice(i, j < 0 ? up.length : j).map(h => h.to);
+    const above = one < 0 ? new Set() : sameWire(M, to(one, odd)); for (const n of sameWire(M, [...S.pins.map(q => q.net), ...to(0, one)])) above.delete(n);
+    const ban = banFor(M, 'return', new Set([bp.net])), go = (banNet, banEdge) => shortest(M, [{ net: bp.net, n: bp.n }], gb, { banEl: usedEl, side: 'return', banNet, banEdge });
     // vị trí nằm trên dây: đường về phải rời đi ở phía khác với phía nguồn cấp tới
     const D = S.pins.length === 1 ? beyond(M, F[pick.i], bp) : null;
-    let again = D ? look((n, e) => n === bp.net && !D.has(e.na)) : look();
-    if (!again.path && D) again = look();
+    const past = D && ((n, e) => n === bp.net && !D.has(e.na)), down = n => above.has(n) || ban(n); let again = null;
+    for (const [net, edge] of [past && [down, past], [down], past && [ban, past], [ban]].filter(Boolean)) { again = go(net, edge); if (again.path) break; }
     if (again.path || bp.net !== fp.net) B[pick.j] = again;
     else if (B[pick.j].path && B[pick.j].path.length) B[pick.j] = again;
   }
@@ -175,6 +179,12 @@ export function trace(M, target, { branches = 10 } = {}) {
   if (f0 && f0.loads.length && b0 && !b0.loads.length && b0.cost < f0.cost) res.side = 'return';
   else if (b0 && !b0.steps.some(s => s.kind === 'el') && f0 && f0.cost > LOAD_COST) res.side = 'return';
   return res;
+}
+
+/** Các lưới dây cùng điện thế với các lưới đã cho: gồm cả phần vẽ ở tờ khác, nối qua chỗ chuyển trang chắc chắn. */
+export function sameWire(M, nets) {
+  const by = (M.linkedNets ||= M.links.reduce((m, l) => { if (l.sure !== false) for (const [a, b] of [[l.a, l.b], [l.b, l.a]]) { const n = M.nodes[a].net; if (!m.has(n)) m.set(n, []); m.get(n).push(M.nodes[b].net); } return m; }, new Map()));
+  const s = new Set(nets), q = [...s]; while (q.length) for (const n of by.get(q.pop()) || []) if (!s.has(n)) { s.add(n); q.push(n); } return s;
 }
 
 /** Các nút dây nằm phía bên kia của vị trí, nhìn từ nguồn cấp. */
@@ -293,7 +303,7 @@ function render(M, r, side, S, pin) {
         segs.push({ edges: cur.edges, from: cur.from, to, net, p: M.nodes[a].p });
         steps.push({ kind: 'seg', seg: segs.length - 1, wire: labelOf(net, cur.edges), len: cur.edges.reduce((s, h) => s + M.edges[h.i].len, 0), ...place(to), manual: cur.edges.some(h => M.edges[h.i].manual) });
       }
-      if (term !== undefined) { const e = M.els[term]; steps.push({ kind: 'term', el: term, s: e.full || e.tag || '', ...place(to) }); }
+      if (term !== undefined) { const e = M.els[term]; steps.push({ kind: 'term', el: term, s: e.full || e.tag || '', n1: to, n2: to, ...place(to) }); }
       cur = { edges: [], from: to };
     };
     if (T.has(a) && !(stopHere && stopHere.has(a)) && steps[steps.length - 1].el !== T.get(a)) flush(a, T.get(a));
@@ -309,9 +319,9 @@ function render(M, r, side, S, pin) {
       let [pi, pj] = [h.i, h.j]; if (e.pins[pi].n !== h.nb) [pi, pj] = [pj, pi];
       const prevStep = steps[steps.length - 1];
       if (e.type === 'textgap') { /* số dây viết giữa dây: vẫn là một dây */ steps.push({ kind: 'gap', ...place(h.na) }); segs.push({ gap: [h.nb, h.na], edges: [], p: e.p }); }
-      else if (prevStep.kind === 'el' && prevStep.els && sameDevice(M.els[prevStep.el], e)) { prevStep.els.push(e.id); prevStep.pinOut = e.pins[pj]?.name || prevStep.pinOut; }
+      else if (prevStep.kind === 'el' && prevStep.els && sameDevice(M.els[prevStep.el], e)) { prevStep.els.push(e.id); prevStep.pinOut = e.pins[pj]?.name || prevStep.pinOut; prevStep.n2 = h.na; }
       else {
-        const st = { kind: 'el', el: e.id, els: [e.id], s: e.full || e.tag || '', what: describe(e), type: e.type, contact: e.type === 'contact' ? contactNow(e, h) : null, pinIn: e.pins[pi]?.name || '', pinOut: e.pins[pj]?.name || '', guess: !!h.guess, ...place(h.nb) };
+        const st = { kind: 'el', el: e.id, els: [e.id], s: e.full || e.tag || '', what: describe(e), type: e.type, contact: e.type === 'contact' ? contactNow(e, h) : null, pinIn: e.pins[pi]?.name || '', pinOut: e.pins[pj]?.name || '', n1: h.nb, n2: h.na, guess: !!h.guess, ...place(h.nb) }; // n1, n2: nút dây phía nguồn và phía vị trí
         steps.push(st);
         if (isLoad(e)) loads.push(e.id);
         if (e.type === 'contact') needs.push(st);
@@ -325,7 +335,7 @@ function render(M, r, side, S, pin) {
     at = h.na;
   }
   run(at, pin.n);
-  steps.push({ kind: 'target', pin: pin.name || '', el: S.el ? S.el.id : null, s: S.el ? S.el.full || S.el.tag || describe(S.el) : wireLabelFor(M, pin.net, []) || '', what: S.el ? describe(S.el) : 'dây', ...place(pin.n) });
+  steps.push({ kind: 'target', pin: pin.name || '', el: S.el ? S.el.id : null, s: S.el ? S.el.full || S.el.tag || describe(S.el) : wireLabelFor(M, pin.net, []) || '', what: S.el ? describe(S.el) : 'dây', n: pin.n, ...place(pin.n) });
   const list = mergeGaps(M, steps, segs);
   return { side, source, steps: list, segs, needs, loads, cost: r.cost, pages: [...new Set(list.map(s => s.p))], inferred: list.filter(s => (s.kind === 'jump' && !s.sure) || s.guess) };
 }
@@ -348,7 +358,7 @@ function mergeGaps(M, steps, segs) {
   for (let i = 0; i + 2 < out.length;) {
     const [a, s, b] = [out[i], out[i + 1], out[i + 2]];
     if (a.kind === 'el' && s.kind === 'seg' && s.len < 1.7 && b.kind === 'el' && sameDevice(M.els[a.el], M.els[b.el])) {
-      a.els = [...a.els, ...b.els]; a.pinOut = b.pinOut || a.pinOut; a.inner = [...(a.inner || []), s.seg, ...(b.inner || [])];
+      a.els = [...a.els, ...b.els]; a.pinOut = b.pinOut || a.pinOut; a.n2 = b.n2; a.inner = [...(a.inner || []), s.seg, ...(b.inner || [])];
       if (a.type === 'symbol' && b.type === 'contact') { a.what = b.what; a.contact = b.contact; a.type = b.type; }
       out.splice(i + 1, 2);
     } else i++;
