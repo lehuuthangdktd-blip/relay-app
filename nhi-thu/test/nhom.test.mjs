@@ -88,6 +88,19 @@ test('bản scan có chữ dính liền nhau: vẫn là một dòng, địa ch�
   const L = M.refs.filter(r => r.to); assert.equal(L.length, 4); for (const r of L) { assert.equal(r.to.p, 1 - r.p); assert.equal(M.refs[r.to.ref].text.slice(0, 2), r.text.slice(0, 2)); }
 });
 
+test('bản scan in nhòe, chữ I dính chữ P và hai vạch dấu bằng dính nhau: địa chỉ không bị cắt đôi', () => {
+  const { sheets, ends } = baysOf(), r = sheets[0], im = photo(asStrokes(r), 8), { g, w } = im, only = (t, s) => asStrokes({ w: r.w, h: r.h, paths: [], texts: [{ ...t, s }] }).paths;
+  /** Khung bao các nét thứ a..b của ký tự thứ i trong nhãn t, theo điểm ảnh. */
+  const glyph = (t, i) => only(t, t.s).slice(only(t, t.s.slice(0, i)).length, only(t, t.s.slice(0, i + 1)).length), box = P => { const q = P.flatMap(p => p.pts), f = k => q.map(z => z[k] * 8); return [Math.min(...f(0)), Math.min(...f(1)), Math.max(...f(0)), Math.max(...f(1))]; };
+  const smear = ([x0, y0, x1, y1], half) => { for (let y = Math.round(y0); y <= y1; y++) for (let x = Math.round(x0); x <= x1; x++) if (!half || y % 2) g[y * w + x] = 60; }; let n = 0;
+  for (const t of r.texts.filter(t => /TRIP_8=/.test(t.s))) {
+    const I = box(glyph(t, t.s.indexOf('IP'))), P = box(glyph(t, t.s.indexOf('IP') + 1)), [a, b] = glyph(t, t.s.indexOf('=')).map(p => box([p])).sort((a, b) => a[0] - b[0]);
+    smear([Math.max(I[0], P[0]), P[3], Math.min(I[2], P[2]), I[1]]); smear([a[2], a[1], b[0], a[3]], true); n++;
+  }
+  assert.equal(n, 2); const T = readPhoto(im).texts.map(t => t.s).filter(s => /[/_]/.test(s)).sort();
+  assert.deepEqual(T.map(s => s.replace('.TRP_', '.TRIP_')), ends.filter(e => e.p === 0).map(e => e.text).sort()); // chữ I dính hẳn vào chữ P thì đọc thiếu chữ I, nhưng dòng còn nguyên
+});
+
 test('hai tờ cùng số 25 của hai ngăn, mỗi cặp địa chỉ có một tên bị đọc sai: vẫn nối đúng cặp, có đánh dấu cần kiểm tra', () => {
   const { sheets } = baysOf(), say = (r, a, b) => ({ ...r, dxf: undefined, texts: r.texts.map(t => ({ ...t, c: 90, s: t.s === a ? b : t.s })) });
   const M = model([say(sheets[0], 'Q1.TRIP_8=E02/25.6', 'Q1.TRP_8=E02/25.6'), say(sheets[2], 'Q2.TRIP_8=E01/25.6', 'Q2.TRP_8=E01/25.6')]);

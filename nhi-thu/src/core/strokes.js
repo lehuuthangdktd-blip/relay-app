@@ -48,6 +48,12 @@ function pieces(raw, big, own = []) {
     c.straight = l.length === 1 && !c.fill && (a => { const q = l[0].p.pts, n = q.length - 1, d = Math.hypot(q[n][0] - q[0][0], q[n][1] - q[0][1]); return !l[0].p.closed && d >= 0.9 * s && q.every(z => Math.abs((q[n][0] - q[0][0]) * (z[1] - q[0][1]) - (q[n][1] - q[0][1]) * (z[0] - q[0][0])) <= 0.03 * d * d); })();
     out.push(c);
   }
+  for (const c of out) if (c.straight) for (const s of (c.l[0].g ||= segsOf(c.l[0].p))) { long.push(s); L.insertSeg(long.length - 1, s, 0.1); }
+  /** Có dây chạy cắt ngang khoảng hở u0..u1 của một dòng chữ có đầu v0, chân v1 hay không. */
+  out.wall = (k, u0, u1, v0, v1) => {
+    const [xa, ya] = BACK[k](u0, v0), [xb, yb] = BACK[k](u1, v1), h = v1 - v0;
+    return L.query(Math.min(xa, xb), Math.min(ya, yb), Math.max(xa, xb), Math.max(ya, yb)).some(i => { const s = long[i], [a, b] = TURN[k](s.x1, s.y1), [c, d] = TURN[k](s.x2, s.y2); return Math.min(a, c) > u0 && Math.max(a, c) < u1 && Math.min(b, d) < v0 + 0.1 * h && Math.max(b, d) > v1 - 0.1 * h && Math.abs(b - d) > 1.5 * h; });
+  };
   return out;
 }
 
@@ -92,6 +98,7 @@ function findLines(C) {
             if (!high && (c[1] < l.top - 0.42 * h || c[3] > l.base + 0.48 * h)) continue;
             if (c[3] < l.top - 0.04 * h && t <= 0.28 * h && (c[2] - c[0] > 0.3 * h ? t <= 0.12 * h : c[2] - c[0] <= 0.28 * h && ![...ids].some(j => B[j][2] - B[j][0] < 0.25 * h && Math.abs(B[j][0] + B[j][2] - c[0] - c[2]) < 0.24 * h))) continue; // vạch hoặc chấm nằm hẳn trên đầu dòng là gạch dưới, dấu chấm của dòng bên trên, trừ chấm của chữ i
             if (r > 0.66 && !(order && r <= 1.25 && (t > 0.35 * h ? c[1] >= l.top - 0.1 * h || high : r <= 1.05))) continue; // cách một khoảng trắng: phải là nét được vẽ liền ngay trước hoặc sau trong file
+            if (r > 0.66 && C.wall(k, right ? R[2] : c[2], right ? c[0] : L[0], l.top, l.base)) continue; // có dây chạy giữa: số chân bên trái và bên phải dây là hai nhãn
             ids.add(i); if (high) { l.top = c[1]; l.h = t; l.high = true; full = 1; } else if (Math.abs(c[1] - l.top) <= 0.07 * h && Math.abs(c[3] - l.base) <= 0.07 * h) full++;
             if (c[0] < L[0]) L = c; if (c[2] > R[2]) R = c; lo = Math.min(lo, C[i].first); hi = Math.max(hi, C[i].last); grown = true; break;
           }
@@ -201,7 +208,7 @@ export function findStrokes(raw, book) {
 /** Dòng dọc đọc từ trên xuống. */
 const turned = (l, C, book) => { const o = { ...l, k: 3, top: -l.base, base: -l.top }; o.cells = cellsOf(o, C, book); return o; };
 
-const familiar = g => { const b = best(g); return b.w >= 1.5 && b.share >= 0.8 && !g.frame; }, segments = L => L.reduce((n, l) => n + l.length - 1, 0);
+const familiar = (g, votes = 1.5) => { const b = best(g); return b.w >= votes && b.share >= 0.8 && !g.frame; }, segments = L => L.reduce((n, l) => n + l.length - 1, 0);
 /** Các nét cỡ chữ chưa thuộc dòng nào, kèm cỡ chữ và vị trí các dòng đã tìm được trên trang. */
 function leftover(paths, C, { lines, taken }, own = []) {
   const used = new Set(own.flat()); for (const i of taken) for (const a of C[i].l) used.add(a.i);
@@ -211,9 +218,10 @@ function leftover(paths, C, { lines, taken }, own = []) {
   return { P, S, edge: lines.map(l => { const b = l.ids.map(i => boxAt(C[i], l.k, l.sh)).reduce(boxUnion); return { k: l.k, h: l.h, top: l.top, base: l.base, a: b[0], b: b[2] }; }) };
 }
 /** Chữ dính vào nét khác (chữ đầu của nhãn chạm dây, số chân chạm tiếp điểm) nên bị coi là ký hiệu: tìm đúng hình các ký tự đã quen trong những nét còn lại.
-    Trả về các nhóm chỉ số nét, mỗi nhóm là một ký tự. Hình đơn giản như T, L, 7 chỉ nhận khi đứng nối tiếp một dòng chữ. */
+    Trả về các nhóm chỉ số nét, mỗi nhóm là một ký tự. Hình đơn giản như T, L, 7 và hình mới gặp một lần chỉ nhận khi đứng nối tiếp một dòng chữ. */
 function spot({ P, S, edge }, book) {
-  const by = new Map(), out = []; for (const g of book.list) if (familiar(g) && !g.L.every(l => l.length > 6 && (q => q && q.err < 0.04)(fitCircle(l)))) { const n = g.L[0].length; if (!by.has(n)) by.set(n, []); by.get(n).push(g); }
+  const round = g => g.L.every(l => l.length > 6 && (q => q && q.err < 0.04)(fitCircle(l))); // một vòng tròn là cực đấu dây, hai vòng chồng nhau có thể là số 8
+  const by = new Map(), out = []; for (const g of book.list) if (familiar(g, 0.7) && !(g.L.length < 2 && round(g))) { const n = g.L[0].length; if (!by.has(n)) by.set(n, []); by.get(n).push(g); }
   if (!by.size || !S.length) return out; for (const l of by.values()) l.sort((a, b) => segments(b.L) - segments(a.L));
   const done = new Set(), e = 0.05;
   for (const [i, p] of P) {
@@ -224,7 +232,7 @@ function spot({ P, S, edge }, book) {
         const L = g.L, x0 = u - L[0][0][0] * h, y0 = v + L[0][0][1] * h, fit = (r, l) => r.length === l.length && r.every((z, j) => Math.abs((z[0] - x0) / h - l[j][0]) <= e && Math.abs((y0 - z[1]) / h - l[j][1]) <= e);
         if (!fit(q, L[0]) || !L.every((l, j) => !j || P.has(i + j) && !done.has(i + j) && fit(P.get(i + j).map(([x, y]) => f(x, y)), l))) continue;
         const w = Math.max(...L.flat().map(z => z[0])) * h, one = k === 3 ? [-x0 - w, -x0, -y0] : [x0, x0 + w, y0], n = segments(L);
-        if (n < 4) { // hình đơn giản: phải cùng chân, cùng cỡ và sát bên một dòng chữ
+        if (n < 4 || !familiar(g) || round(g)) { // phải cùng chân, cùng cỡ và sát bên một dòng chữ
           const lo = one[2] - (k === 3 ? 0 : h); if (!edge.some(z => !z.k === !k && Math.abs(z.h - h) < 0.05 * h && Math.abs(z.top - lo) < 0.08 * h && Math.max(z.a - one[1], one[0] - z.b) < 0.6 * h && Math.max(z.a - one[1], one[0] - z.b) > -0.05 * h)) continue;
         }
         hit = L.map((_, j) => i + j); break;

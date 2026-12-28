@@ -356,6 +356,28 @@ function arrowPts(b, w, x0, y0, x1, y1) {
 }
 
 /**
+ * Đầu mũi tên đặc ở cuối dây, trả về mỗi mũi tên là danh sách các lát mực { v, l: [[lát, từ, đến]] }, v: mũi tên thẳng đứng.
+ * Chữ số cuối của địa chỉ hay chạm đáy mũi tên, phải tách mũi tên ra trước thì mới đọc được chữ số đó.
+ */
+export function arrowHeads(b, w, h, sw, u) {
+  const k = Math.max(3, Math.round(1.75 * sw) + 1), D = new Uint16Array(w * h), core = new Uint8Array(w * h), out = []; // D: cạnh của ô vuông đầy mực lớn nhất có góc dưới phải ở điểm này
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (b[i]) { D[i] = x && y ? 1 + Math.min(D[i - 1], D[i - w], D[i - w - 1]) : 1; if (D[i] >= k) core[i] = 1; }
+  for (const c of components(core, w, h, 1, true).comps) {
+    if (!c) continue; const x0 = c.x0 - k + 1, y0 = c.y0 - k + 1, x1 = c.x1, y1 = c.y1, W = x1 - x0 + 1, H = y1 - y0 + 1; if (Math.max(W, H) > 2.4 * u || Math.max(W, H) < 0.4 * u) continue;
+    for (const v of [true, false]) {
+      const [a, z, m] = v ? [y0, y1, Math.round((x0 + x1) / 2)] : [x0, x1, Math.round((y0 + y1) / 2)], T = v ? h : w, Q = v ? w : h, at = (t, q) => t >= 0 && q >= 0 && t < T && q < Q && b[v ? t * w + q : q * w + t];
+      const cut = t => { if (!at(t, m)) return null; let p = m, q = m; while (at(t, p - 1) && m - p < 2 * u) p--; while (at(t, q + 1) && q - m < 2 * u) q++; return [t, p, q]; }, size = t => (r => (r ? r[2] - r[1] + 1 : 0))(cut(t));
+      const lo = size(a + Math.round(0.15 * (z - a))), hi = size(z - Math.round(0.15 * (z - a))), d = lo < 0.75 * hi ? -1 : hi < 0.75 * lo ? 1 : 0; if (!d) continue; // d: chiều từ đáy tới mũi nhọn
+      const mid = d < 0 ? z - Math.round(0.35 * (z - a)) : a + Math.round(0.35 * (z - a)); let t = mid, base = mid; while (size(t + d) > 1.7 * sw) t += d; while (size(base - d) > size(base) - 1.5 && Math.abs(base - mid) < u) base -= d; // đáy là lát rộng nhất, qua đó là chữ số đứng sát
+      const tip = t + d, most = size(base); if (size(base - d) > 0.75 * most) base -= d; // từ mũi nhọn trở đi phải là dây, dài hơn chính mũi tên
+      let n = 0; while (n < 1.6 * u && size(tip + d * n) && size(tip + d * n) <= 1.8 * sw + 1) n++; if (n < 1.5 * u || Math.abs(tip - base) < 0.6 * most || Math.abs(tip - base) > 4 * most) continue;
+      const l = []; for (let t = base; t !== tip; t += d) l.push(cut(t)); out.push({ v, l: l.filter(Boolean) }); break;
+    }
+  }
+  return out;
+}
+
+/**
  * Đầu mũi tên đặc, ngắn, ở cuối dây nhìn gần giống chấm nối. Chấm tròn thì hai bên cân nhau, mũi tên thì dày dần về một phía.
  * Chỉ xét chỗ có đúng một dây đi ra: chấm nối thật có từ hai dây trở lên, nhầm chấm nối thành mũi tên sẽ làm đứt mạch.
  */

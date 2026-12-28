@@ -1,6 +1,6 @@
 // Sơ đồ trích trong khung nhìn: một tờ mới chỉ vẽ mạch đang xem, chạm vào thiết bị để mở đúng chỗ trên bản vẽ gốc, tải về PDF, DXF, ảnh.
 import { extract } from '../core/extract.js';
-import { sketch, headOf, placeName, nameOf } from '../core/sketch.js';
+import { sketch, headOf, placeName, nameOf, fromScan, SCANNED } from '../core/sketch.js';
 import { key } from '../core/labels.js';
 import { sheetPage, pdfOf, pngOf, dxfOf } from './export.js';
 import { paintZone } from './paint.js';
@@ -93,6 +93,7 @@ export function drawing(app) {
     put(B, h('div', { cls: 'goal' }, h('div', null, h('h2', null, 'Sơ đồ trích'), h('p', null, D.head.sub)), h('button', { type: 'button', cls: 'plain', onclick: close }, 'Đóng')));
     put(B, h('div', { cls: 'acts' }, h('button', { type: 'button', cls: 'main', onclick: busy(pdf) }, 'Tải PDF'), h('button', { type: 'button', cls: 'plain', onclick: busy(dxf) }, 'Tải DXF'), h('button', { type: 'button', cls: 'plain', onclick: busy(png) }, 'Lưu ảnh'), app.canShare() && h('button', { type: 'button', cls: 'plain', onclick: busy(share) }, 'Chia sẻ')));
     if (lost.length) put(B, h('div', { cls: 'note warn' }, h('p', null, h('b', null, lost.some(p => p.lost === 'feed') ? 'Chưa lần ra nguồn ở một chỗ. ' : 'Chưa lần ra đường về ở một chỗ. '), 'Chỗ đó được ghi rõ trên sơ đồ. Mở bản vẽ gốc, đặt nguồn hoặc nối dây bằng "Sửa nhận dạng", rồi bấm "Về sơ đồ trích" để vẽ lại.')));
+    if (fromScan(D.M, G)) put(B, h('div', { cls: 'note warn' }, h('p', null, SCANNED)));
     if (soft) put(B, h('div', { cls: 'note warn' }, h('p', null, 'Chỗ màu vàng là suy luận, bản vẽ gốc không thể hiện rõ. Hãy kiểm tra các chỗ đó trước.')));
     put(B, h('label', { cls: 'field' }, 'Tiêu đề bản vẽ', h('input', { type: 'text', id: 'dt', value: D.head.title, maxlength: '90', autocomplete: 'off', onchange: e => { rename(e.target.value); e.target.value = S.draw.head.title; }, onkeydown: e => { if (e.key === 'Enter') e.target.blur(); } })));
     if (relays.length) put(B, h('label', { cls: 'field check' }, h('input', { type: 'checkbox', id: 'dr', checked: D.drives, onchange: e => toggle(e.target.checked) }), `Vẽ kèm mạch cuộn của ${relays.slice(0, 4).join(', ')}${relays.length > 4 ? ` và ${relays.length - 4} rơ le khác` : ''}`));

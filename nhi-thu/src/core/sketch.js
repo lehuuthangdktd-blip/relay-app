@@ -226,9 +226,13 @@ function drawTable(I, T, rows, x, y, hot, k) {
   for (let j = 0; j <= rows.length + 1; j++) { const same = j > 1 && j <= rows.length && rows[j - 1].t[0] === rows[j - 2].t[0]; I.line(x, y + r * j, X[n], y + r * j, { lw: same ? 0.12 : 0.3, frame: true }); }
   X.forEach((v, i) => (i === 0 || i === n || T.w[i - 1]) && I.line(v, y, v, end, { lw: i === 0 || i === n ? 0.3 : 0.12, frame: true }));
 }
+/** Mạch này có thiết bị nằm trên tờ đọc từ hình (bản scan, ảnh chụp) hay không. */
+export const fromScan = (M, G) => [...new Set([...G.parts, ...G.marks].flatMap(q => q.places.map(z => z.p)))].some(p => M.pages[p]?.texts.some(t => t.c != null));
+export const SCANNED = 'Tờ gốc là bản scan hoặc ảnh chụp, máy đọc từ hình nên có thể sót thiết bị, sai tên hoặc sai số. Phải so từng thiết bị với bản gốc.';
 /** Những điều người đọc phải biết trước khi dùng tờ này. */
 function remarks(M, G, lost = []) {
   const N = ['Trích tự động, chưa đối chiếu thực tế. Trước khi thao tác phải đối chiếu tại tủ, đo kiểm tra không còn điện.'];
+  if (fromScan(M, G)) N.push(SCANNED);
   const rail = G.more.filter(m => m.rail && m.wire).map(m => m.wire), few = G.more.filter(m => !m.rail && m.wire);
   for (const m of few) N.push(`Dây ${m.wire} còn đấu tới ${m.list.slice(0, 6).map(z => z.s).join(', ')}${m.list.length > 6 ? ` và ${m.list.length - 6} chỗ khác` : ''}, không vẽ ở đây.`);
   if (rail.length) N.push(`Dây ${rail.join(', ')} còn cấp cho các mạch khác, không vẽ ở đây.`);
