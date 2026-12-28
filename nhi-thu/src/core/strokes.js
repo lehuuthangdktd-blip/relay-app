@@ -97,6 +97,7 @@ function findLines(C) {
             const high = !l.high && Math.abs(c[3] - l.base) <= 0.07 * t && t > 1.08 * h && t <= 1.9 * h && (full < 3 || order), H = high ? t : h, r = right ? room(R, c, H) : room(c, L, H);
             if (!high && (c[1] < l.top - 0.42 * h || c[3] > l.base + 0.48 * h)) continue;
             if (c[3] < l.top - 0.04 * h && t <= 0.28 * h && (c[2] - c[0] > 0.3 * h ? t <= 0.12 * h : c[2] - c[0] <= 0.28 * h && ![...ids].some(j => B[j][2] - B[j][0] < 0.25 * h && Math.abs(B[j][0] + B[j][2] - c[0] - c[2]) < 0.24 * h))) continue; // vạch hoặc chấm nằm hẳn trên đầu dòng là gạch dưới, dấu chấm của dòng bên trên, trừ chấm của chữ i
+            if (!C[i].straight && c[2] - c[0] >= 0.7 * h && t <= 0.42 * h && Math.abs(c[1] + c[3] - l.top - l.base) > 0.3 * h) continue; // số 1 nằm nghiêng sát đầu hoặc sát chân dòng: là số chân viết theo chiều khác
             if (r > 0.66 && !(order && r <= 1.25 && (t > 0.35 * h ? c[1] >= l.top - 0.1 * h || high : r <= 1.05))) continue; // cách một khoảng trắng: phải là nét được vẽ liền ngay trước hoặc sau trong file
             if (r > 0.66 && C.wall(k, right ? R[2] : c[2], right ? c[0] : L[0], l.top, l.base)) continue; // có dây chạy giữa: số chân bên trái và bên phải dây là hai nhãn
             ids.add(i); if (high) { l.top = c[1]; l.h = t; l.high = true; full = 1; } else if (Math.abs(c[1] - l.top) <= 0.07 * h && Math.abs(c[3] - l.base) <= 0.07 * h) full++;

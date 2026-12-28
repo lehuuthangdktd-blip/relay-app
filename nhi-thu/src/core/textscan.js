@@ -292,7 +292,9 @@ export function wayUp(g, F, w, h, read) {
   const L = F.lines.filter(l => l.n > 2 && l.n < 36).sort((a, b) => b.n - a.n), done = new Map(), mid = (l, i) => (l.box[i] + l.box[i + 2]) / 2; if (!L.length) return 0;
   const inner = i => { const v = L.map(l => mid(l, i)).sort((a, b) => a - b), a = v[Math.round(0.01 * (v.length - 1))], b = v[Math.round(0.99 * (v.length - 1))]; return l => mid(l, i) >= a + 0.05 * (b - a) && mid(l, i) <= b - 0.05 * (b - a); }, inX = inner(0), inY = inner(1);
   // mỗi nhãn đọc xuôi và ngược; điểm tính theo từng từ, vì dòng ngang được gộp cả câu còn dòng dọc thì tách từng từ
-  const look = l => { if (!done.has(l)) { const p = readOne(g, F, w, h, read, l, false), q = readOne(g, F, w, h, read, l, true), a = pt(p), b = pt(q); done.set(l, Math.abs(a - b) < 40 || Math.max(a, b) < 60 ? [0, 0] : [(l.up ? 1 : 0) + (a > b ? 0 : 2), wordy((a > b ? p : q).s)]); } return done.get(l); };
+  // địa chỉ sang tờ khác (=E02/25.6) hay viết dọc theo dây trên tờ nằm ngang, nên ít cho biết chiều của tờ
+  const aside = (l, s) => l.up && w > h && /\/\s*\d{1,3}([.:]?[A-Z]?\d{1,2})?\s*$/i.test(s) ? 0.2 : 1;
+  const look = l => { if (!done.has(l)) { const p = readOne(g, F, w, h, read, l, false), q = readOne(g, F, w, h, read, l, true), a = pt(p), b = pt(q), s = (a > b ? p : q).s; done.set(l, Math.abs(a - b) < 40 || Math.max(a, b) < 60 ? [0, 0] : [(l.up ? 1 : 0) + (a > b ? 0 : 2), wordy(s) * aside(l, s)]); } return done.get(l); };
   const add = (n, list) => { for (const l of list) { const [k, v] = look(l); n[k] += v; } return n; }, e = add([0, 0, 0, 0], L.filter(l => !inX(l) || !inY(l)).slice(0, 14));
   if (w > h && e[0] >= 60 && e[0] > 3 * (e[1] + e[2] + e[3])) return 0;
   return turnOf(add(e.map(v => 4 * v), [...L.filter(l => !l.up).slice(0, 16), ...L.filter(l => l.up).slice(0, 16)]), w > h, 1.6);

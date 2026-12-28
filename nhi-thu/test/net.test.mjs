@@ -32,6 +32,11 @@ test('chữ ở hai bên một sợi dây là hai nhãn, không bị ghép thàn
   assert.deepEqual(l, [...words, '11', '12', 'S1', 'A2'].sort());
 });
 
+test('số chân viết ngang nằm ngay dưới số dây viết dọc: hai nhãn riêng, không nuốt mất số chân', () => {
+  const l = said(read([page(P => { filler(P); for (const [x, n, pin] of [[100, '102', '11'], [150, '205', '11'], [200, '107', '21']]) { P.line(x, 60, x, 120); P.text(n, x - 1.5, 90, { up: true, h: 1.9 }); P.text(pin, x - 1.6, 92.9, { a: 'r', h: 1.7 }); } })])[0]);
+  assert.deepEqual(l, [...words, '102', '11', '205', '11', '107', '21'].sort());
+});
+
 test('trên một trang có cả nhãn đọc từ dưới lên lẫn từ trên xuống: mỗi nhãn đọc đúng chiều của nó', () => {
   const l = said(read([page(P => { filler(P); ['X1:12', '43LR', 'K10', '205'].forEach((s, i) => P.text(s, 60 + 12 * i, 120, { up: true })); ['F21', '2KM', 'X1:12', '37'].forEach((s, i) => { P.text(s, 130 + 12 * i, 80); Object.assign(P.texts.at(-1), { ang: Math.PI / 2 }); }); })])[0]);
   assert.deepEqual(l, [...words, 'X1:12', '43LR', 'K10', '205', 'F21', '2KM', 'X1:12', '37'].sort());

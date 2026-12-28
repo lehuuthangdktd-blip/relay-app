@@ -5,11 +5,17 @@ import assert from 'node:assert/strict';
 import { baysOf, asStrokes } from './nhom-trang.mjs';
 import { net } from './phong-net.mjs';
 import { photo, readPhoto } from './anh-nhom.mjs';
+import { circuit } from './mach-ngau.mjs';
 import { model, run, line } from './chung.mjs';
 import { search, goalOf, addressOf, refAt } from '../src/core/model.js';
 import { learn, readRef } from '../src/core/refs.js';
 import { doubt, missText, pageName, sheetName } from '../src/core/trace.js';
 import { newBook, openBook, packBook, readStrokes, withStrokes } from '../src/core/strokes.js';
+import { binarize } from '../src/core/raster.js';
+import { turnGray } from '../src/core/flat.js';
+import { findTextLines, wayUp } from '../src/core/textscan.js';
+import { readLine } from '../src/core/reader.js';
+import { fold } from '../src/core/viet.js';
 
 const spell = (sheets, book = newBook()) => sheets.map(s => withStrokes(s, readStrokes(s, book))); // như lúc mở file: các trang dùng chung một bảng nhớ ký tự
 const refOf = (M, e) => M.refs.find(r => r.p === e.p && Math.hypot(r.x - e.x, r.y - e.y) < 3);
@@ -99,6 +105,13 @@ test('bản scan in nhòe, chữ I dính chữ P và hai vạch dấu bằng dí
   }
   assert.equal(n, 2); const T = readPhoto(im).texts.map(t => t.s).filter(s => /[/_]/.test(s)).sort();
   assert.deepEqual(T.map(s => s.replace('.TRP_', '.TRIP_')), ends.filter(e => e.p === 0).map(e => e.text).sort()); // chữ I dính hẳn vào chữ P thì đọc thiếu chữ I, nhưng dòng còn nguyên
+});
+
+test('bản scan nằm ngang có nhiều địa chỉ dài viết dọc: không bị xoay ngang hông, tờ lộn ngược vẫn xoay lại', () => {
+  for (const [seed, p] of [[3, 1], [7, 1]]) {
+    const r = circuit(seed, { ghi: 'nhom' }).sheets[p], im = photo(asStrokes({ ...r, texts: r.texts.map(t => ({ ...t, s: fold(t.s) })) }), 8), way = (g, w, h) => wayUp(g, findTextLines(binarize(g, w, h), w, h), w, h, readLine);
+    assert.ok(im.w > im.h); assert.equal(way(im.g, im.w, im.h), 0, `mạch ${seed}`); assert.equal(way(turnGray(im.g, im.w, im.h, 2), im.w, im.h), 2, `mạch ${seed} lộn ngược`);
+  }
 });
 
 test('hai tờ cùng số 25 của hai ngăn, mỗi cặp địa chỉ có một tên bị đọc sai: vẫn nối đúng cặp, có đánh dấu cần kiểm tra', () => {

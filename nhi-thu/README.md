@@ -1,6 +1,6 @@
 # Dò mạch nhị thứ
 
-Mở một bản vẽ nhị thứ, nhập vị trí cần xem, ứng dụng tô sáng và liệt kê từng đoạn mạch từ nguồn đến vị trí đó, kể cả khi mạch đi qua nhiều tờ.
+Mở một bản vẽ nhị thứ, nhập vị trí cần xem, ứng dụng tô sáng và liệt kê từng đoạn mạch từ nguồn đến vị trí đó, kể cả khi mạch đi qua nhiều tờ. Mạch đang xem, ví dụ mạch cắt của máy cắt, vẽ lại được thành một tờ mới để in và đối chiếu tại tủ.
 
 Toàn bộ ứng dụng nằm trong một file `index.html`. Không cài đặt, không cần máy chủ, không cần mạng.
 
@@ -15,9 +15,10 @@ Kết quả đọc từ nét vẽ, không phải hiện trạng đấu nối. B�
 3. Nhập vị trí vào ô phía trên rồi bấm "Dò mạch", hoặc chạm thẳng vào dây trên bản vẽ.
 4. Bấm mũi tên để đi từng đoạn. Nếu có nhiều nhánh cấp song song thì chọn từng nhánh.
 5. Mạch sang trang khác thì trên bản vẽ có nhãn tím "Sang trang 3". Chạm vào nhãn, hoặc chạm thẳng vào địa chỉ ghi ở đầu dây (ví dụ `Q1.TRIP_8=E02/25.6`), để mở đúng đầu dây ở trang đó. Bấm "Về trang" để quay lại.
-6. "Sao chép các bước" để dán vào Zalo, "Lưu ảnh" để gửi kèm hình.
+6. "Vẽ sơ đồ trích" để gom mạch đang xem vào một tờ mới, xem mục "Sơ đồ trích".
+7. "Sao chép các bước" để dán vào Zalo, "Lưu ảnh" để gửi kèm hình.
 
-Lần đầu mở, ứng dụng hiện sẵn một bản vẽ mẫu đã dò đến cuộn cắt YT1. Ba file trong thư mục `mau/` là cùng bản vẽ đó ở dạng PDF, DXF và ảnh scan để thử.
+Lần đầu mở, ứng dụng hiện sẵn một bản vẽ mẫu đã dò đến cuộn cắt YT1. Ba file `ban-ve-mau` trong thư mục `mau/` là cùng bản vẽ đó ở dạng PDF, DXF và ảnh scan để thử. Hai file `so-do-trich-yt1` là sơ đồ trích của mạch cắt đó.
 
 ### Cách nhập vị trí
 
@@ -30,6 +31,7 @@ Lần đầu mở, ứng dụng hiện sẵn một bản vẽ mẫu đã dò đ�
 | Chỉ tìm trong một trang | `K1 trang 2` |
 | Địa chỉ ghi trên bản vẽ | `=E02/25.6`, hoặc cả tờ: `=E02/25` |
 | Tên tín hiệu ghi trước địa chỉ | `Q1.TRIP_8` |
+| Cuộn cắt, cuộn đóng khi chưa biết tên | `mạch cắt`, `mạch đóng` |
 
 ### Màu trên bản vẽ
 
@@ -41,6 +43,26 @@ Lần đầu mở, ứng dụng hiện sẵn một bản vẽ mẫu đã dò đ�
 | Vàng | Chỗ suy luận, bản vẽ không thể hiện rõ, cần kiểm tra. Khi chưa lần ra nguồn: phần dây đang nối liền với vị trí |
 
 Với mỗi tiếp điểm, danh sách ghi trạng thái vẽ (thường mở, thường đóng) và điều kiện để có điện đi qua (phải đóng lại, phải giữ nguyên).
+
+## Sơ đồ trích
+
+Gom một mạch nằm rải trên nhiều tờ vào một tờ mới. Ví dụ mạch cắt của máy cắt: lấy nguồn từ đâu, qua áp tô mát (CB), hàng kẹp, khóa chuyển mạch, nút ấn, tiếp điểm rơ le, tiếp điểm phụ, công tắc hành trình, đến cuộn cắt rồi về cực âm.
+
+1. Nhập `mạch cắt`, hoặc tên cuộn như `YT1`. Có nhiều cuộn cắt thì chọn cuộn cần vẽ.
+2. Bấm "Vẽ sơ đồ trích".
+3. Sửa tiêu đề nếu cần. Chỉ cần mạch chính thì bỏ chọn "Vẽ kèm mạch cuộn" của các rơ le.
+4. Chạm vào một thiết bị để mở đúng chỗ đó trên bản vẽ gốc, bấm "Về sơ đồ trích" để quay lại.
+5. "Tải PDF" để in, "Tải DXF" để sửa tiếp trong AutoCAD, "Lưu ảnh" để gửi Zalo. Trên trang claude.ai, file DXF nằm trong một file ZIP.
+
+| Trên tờ mới | Ý nghĩa |
+|---|---|
+| Số trong vòng tròn | Cột. Mỗi nhánh cấp song song là một cột, mạch cuộn của các rơ le nằm ở những cột sau |
+| Chữ xám dưới ký hiệu | Chỗ của thiết bị trên bản vẽ gốc |
+| Bảng thiết bị | Theo thứ tự mạch đi qua: chân, số dây, điều kiện để mạch thông. Cột "Đối chiếu" để đánh dấu khi kiểm tra tại tủ |
+| Ghi chú | Dây nào còn đấu tới chỗ khác mà tờ này không vẽ |
+| Màu vàng | Chỗ suy luận, phải kiểm tra trước |
+
+Sơ đồ trích lấy hoàn toàn từ bản vẽ gốc, nên bản vẽ gốc sai thì sơ đồ sai theo. Tờ gốc là bản scan hoặc ảnh chụp thì trên tờ mới có dòng nhắc so lại từng thiết bị. Không dùng sơ đồ trích thay cho bản vẽ hoàn công.
 
 ## Loại file
 
@@ -134,11 +156,11 @@ Mở trình đơn, chọn "Xem các mạch đã nhận ra". Mỗi mạch nối l
 |---|---|
 | Nối dây đúng, file PDF từ phần mềm | 1872/1889 (99,1%) |
 | Phần tử hai cực đúng đầu nối, file PDF từ phần mềm | 716/723 (99,0%) |
-| Gõ tên tìm đúng vị trí, file PDF từ phần mềm | 93,2% của 516 vị trí |
+| Gõ tên tìm đúng vị trí, file PDF từ phần mềm | 93,4% của 516 vị trí |
 | Số dây gắn đúng dây, file PDF từ phần mềm | 363/387 (93,8%) |
 | Nối đúng cặp mũi tên sang trang khác, file PDF từ phần mềm | 178/181 (98,3%), 4 bộ có mũi tên chỉ trang |
-| Đọc đúng nhãn trên bản scan giả lập 300 dpi, nghiêng và có nhiễu | 584/662 (88,2%), 5 trang |
-| Đọc đúng nhãn trên ảnh chụp giả lập rộng 4000 điểm ảnh, méo phối cảnh 3% | 476/533 (89,3%), 4 trang |
+| Đọc đúng nhãn trên bản scan giả lập 300 dpi, nghiêng và có nhiễu | 583/662 (88,1%), 5 trang |
+| Đọc đúng nhãn trên ảnh chụp giả lập rộng 4000 điểm ảnh, méo phối cảnh 3% | 475/533 (89,1%), 4 trang |
 | Đọc đúng nhãn trên ảnh chụp giả lập rộng 2048 điểm ảnh, méo phối cảnh 3% | 448/533 (84,1%), 4 trang |
 
 Riêng phần sang trang còn được thử trên một bộ 3 tờ tự vẽ, mỗi lần một kiểu ghi, mạch phải đi đủ mọi nhánh qua các tờ mới tính là đạt:
@@ -157,7 +179,7 @@ Riêng phần sang trang còn được thử trên một bộ 3 tờ tự vẽ, 
 | PDF chữ vẽ bằng nét, phông kiểu ISO 3098 | 630/630 | 0 |
 | DXF, chữ thật và chữ đã bị phá thành nét | 366/366 mỗi loại | 0 |
 | Bản scan giả lập 300 dpi, 5 kiểu ghi, 4 kiểu chữ | 627/628 | 0 |
-| Bản scan giả lập 200 dpi | 88/90 | 1, có đánh dấu vàng |
+| Bản scan giả lập 200 dpi | 90/90 | 0 |
 
 Thử thêm trường hợp chỉ mở từ 2 đến 5 tờ bất kỳ trong bộ, với file CAD: 5988/5992 chỗ có đủ hai tờ được nối đúng. Khi tờ đích không được mở, có 9 chỗ bị nối tạm sang tờ khác, đều có đánh dấu vàng. Nên mở cả bộ cùng lúc.
 
@@ -177,7 +199,9 @@ Bộ 60 tờ chữ vẽ bằng nét mở xong trong khoảng 4 giây, bộ 200 t
 - Địa chỉ bị đọc thiếu một ký tự: thiếu ở tên tín hiệu hoặc số cột thì vẫn dẫn được, thiếu ở tên nhóm hoặc số tờ thì không, phải bấm "Chỉ thêm một chỗ".
 - Chữ vẽ bằng nét theo phông lạ có thể đọc sai vài ký tự, nhất là chữ tiếng Việt có dấu. Tên và số trên mạch cần so lại với bản gốc.
 - Hai tủ có hàng kẹp trùng tên (cùng là X1): ứng dụng so số dây và cực tính ở các cực chung để biết là một hay hai hàng kẹp. Không có số dây để so thì chỗ nối được đánh dấu vàng.
-- Danh sách hiện tối đa 12 nhánh cấp song song.
+- Danh sách hiện tối đa 12 nhánh cấp song song. Sơ đồ trích thì vẽ đủ mọi nhánh.
+- Sơ đồ trích vẽ kèm mạch cuộn của tối đa 8 rơ le. Rơ le khác chỉ ghi cuộn nằm ở tờ nào.
+- Sơ đồ trích từ bản scan có thể thiếu một số chân, ví dụ ghi `K1 33` thay vì `K1 33-34`, và không có cảnh báo riêng cho chỗ đó.
 
 ## Bảo mật
 
