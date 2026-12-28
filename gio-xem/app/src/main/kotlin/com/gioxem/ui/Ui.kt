@@ -33,6 +33,7 @@ const val OK = 0xFF7FDBA0.toInt()
 fun clock(minOfDay: Int) = "%02d:%02d".format(Locale.ROOT, minOfDay / 60, minOfDay % 60)
 
 fun hhmm(ms: Long): String = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(ms))
+fun dateTime(ms: Long): String = SimpleDateFormat("HH:mm 'ngày' dd/MM/yyyy", Locale.ROOT).format(Date(ms))
 
 /** 3900 -> 1 giờ 5 phút */
 fun duration(sec: Int): String {

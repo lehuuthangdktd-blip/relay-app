@@ -15,6 +15,12 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "GioXem"
 
+/** Android mặc định gửi kèm kiểu máy và phiên bản hệ điều hành trong User-Agent, nên thay bằng một tên chung. */
+private fun connect(path: String) = (URL("${BuildConfig.NTFY_URL}/$path").openConnection() as HttpURLConnection).apply {
+    setRequestProperty("User-Agent", "app")
+    connectTimeout = 15_000
+}
+
 /** Giờ chuẩn lấy từ máy chủ, để trẻ chỉnh đồng hồ trên máy cũng không được thêm giờ. */
 object Clock {
     @Volatile private var offset: Long? = null
@@ -48,8 +54,9 @@ class Publisher(ctx: Context) {
             while (queue.size > 30) queue.removeAt(0)
             save()
             flush()
-        } else {
-            post(topic, body)
+        } else if (!post(topic, body)) {
+            // Lỗi mạng thoáng qua mà bỏ luôn thì điện thoại ba mẹ báo nhầm là máy kia chưa phản hồi.
+            exec.schedule({ post(topic, body) }, 3, TimeUnit.SECONDS)
         }
     }
 
@@ -75,9 +82,8 @@ class Publisher(ctx: Context) {
     }
 
     private fun post(topic: String, body: String): Boolean = try {
-        val c = URL("${BuildConfig.NTFY_URL}/$topic").openConnection() as HttpURLConnection
+        val c = connect(topic)
         try {
-            c.connectTimeout = 15_000
             c.readTimeout = 15_000
             c.requestMethod = "POST"
             c.doOutput = true
@@ -134,10 +140,9 @@ class Subscriber(
     private fun read(onOpen: () -> Unit) {
         val last = prefs.getLong("since", 0)
         val since = if (last == 0L) "10m" else last.toString()
-        val c = URL("${BuildConfig.NTFY_URL}/${topics.joinToString(",")}/json?since=$since").openConnection() as HttpURLConnection
+        val c = connect("${topics.joinToString(",")}/json?since=$since")
         conn = c
         try {
-            c.connectTimeout = 15_000
             // Máy chủ gửi keepalive mỗi 45 giây, quá 2 lần không thấy thì coi như mất kết nối.
             c.readTimeout = 100_000
             if (c.responseCode != 200) throw java.io.IOException("HTTP ${c.responseCode}")

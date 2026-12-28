@@ -10,10 +10,12 @@ import android.content.Intent
 import android.os.IBinder
 import android.os.PowerManager
 import com.gioxem.core.Command
+import com.gioxem.core.Policy
 import com.gioxem.core.Rules
 import com.gioxem.core.Status
 import com.gioxem.net.Clock
 import com.gioxem.net.Subscriber
+import com.gioxem.ui.dateTime
 import com.gioxem.ui.duration
 import com.gioxem.ui.hhmm
 
@@ -83,12 +85,14 @@ class ParentService : Service() {
     }
 
     private fun alert(r: Remote, s: Status) {
+        // Máy kia mất mạng, hôm sau mới gửi bù được: báo hết giờ của hôm trước sẽ bị hiểu nhầm là hôm nay.
+        if (s.event != Status.UNPROTECTED && Policy.dayKey(s.at) != Policy.dayKey(Clock.now())) return
         val locked = if (s.canLock) "Màn hình đã khóa lúc ${hhmm(s.at)}." else "Máy KHÔNG khóa được vì thiếu quyền (${hhmm(s.at)}). Kiểm tra lại trên máy đó."
         val (title, text) = when (s.event) {
             Status.WARN -> "${s.name}: còn ${duration(s.remainingSec)}" to "Lúc ${hhmm(s.at)}. Đã xem ${duration(s.usedSec)} trên ${duration(s.limitSec)}."
             Status.EXPIRED -> "${s.name}: đã hết thời gian xem" to "$locked Hôm nay đã xem ${duration(s.usedSec)}."
             Status.WINDOW -> "${s.name}: ngoài giờ được xem" to "$locked Hôm nay đã xem ${duration(s.usedSec)}."
-            Status.UNPROTECTED -> "${s.name}: bảo vệ vừa bị tắt" to "Lúc ${hhmm(s.at)}. " +
+            Status.UNPROTECTED -> "${s.name}: bảo vệ vừa bị tắt" to "Lúc ${dateTime(s.at)}. " +
                 (if (s.canLock) "Khóa Cài đặt hoặc chống gỡ ứng dụng không còn bật." else "Màn hình sẽ KHÔNG khóa khi hết giờ.") +
                 " Kiểm tra lại trên máy đó."
             else -> return

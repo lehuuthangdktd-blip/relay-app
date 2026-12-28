@@ -45,8 +45,9 @@ Nếu tivi không có mục này, cấp quyền khóa màn hình bằng máy tí
 
 - Mặc định: thứ 2 đến thứ 6 là 60 phút, thứ 7 và Chủ nhật là 120 phút. Có thể đặt thêm khung giờ được xem.
 - Chỉ tính giờ khi màn hình bật. Sang ngày mới tính lại từ đầu. Chỉnh đồng hồ trên máy không xóa được giờ đã xem khi máy có mạng.
-- Hai máy liên lạc qua máy chủ thông báo miễn phí [ntfy.sh](https://ntfy.sh). Nội dung được mã hóa AES-GCM bằng khóa suy ra từ mã ghép nối. Ai có mã này thì điều khiển được, nên giữ kín.
-- Mất mạng vẫn đếm và khóa bình thường, thông báo được gửi bù khi có mạng lại.
+- Hai máy liên lạc qua máy chủ thông báo miễn phí [ntfy.sh](https://ntfy.sh). Nội dung được mã hóa AES-GCM bằng khóa suy ra từ mã ghép nối. Ai có mã này thì điều khiển được, nên giữ kín. Ứng dụng không gửi kèm kiểu máy và phiên bản Android. Máy chủ thấy địa chỉ IP, giờ gửi và nội dung đã mã hóa.
+- Mất mạng vẫn đếm và khóa bình thường, thông báo được gửi bù khi có mạng lại trong ngày. Sang ngày mới thì không báo hết giờ của hôm trước nữa.
+- ntfy.sh cho gửi miễn phí 250 tin mỗi ngày trên mỗi địa chỉ mạng (đo ngày 28/12/2026). Hết hạn mức thì thông báo đến trễ, máy vẫn khóa bình thường.
 - Trên điện thoại của con: không che màn hình khi có cuộc gọi đến hoặc đang gọi bằng sim. Gọi qua ứng dụng như Zalo được thêm tối đa 10 phút sau khi hết giờ, vì Android không phân biệt được với game có nói chuyện. Nút "Gọi điện" mở bàn phím gọi trong 60 giây. Trong lúc gọi vẫn tính giờ.
 
 ## Chống tắt và chống gỡ
