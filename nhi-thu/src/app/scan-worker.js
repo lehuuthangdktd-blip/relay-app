@@ -4,14 +4,14 @@ import { findFlat, warp, turnGray } from '../core/flat.js';
 import { findTextLines, readTexts, wayUp, pickReader } from '../core/textscan.js';
 import { readLine } from '../core/reader.js';
 import NET from '../core/reader-net.js';
-import { newBook, openBook, packBook, findStrokes, learnStrokes, spellStrokes } from '../core/strokes.js';
+import { newBook, openBook, packBook, learned, moreStrokes, spellStrokes } from '../core/strokes.js';
 
 // Chữ vẽ bằng nét: bảng nhớ ký tự dùng chung cho cả bộ bản vẽ. Trang đọc đầu tiên khi bảng nhớ còn ít có thể sai, nên đọc hết rồi soát lại
 let book = newBook(); const pages = new Map(), said = new Map(), tell = r => r.texts.map(t => t.s).join('\n');
 function pen({ raw, page, memo, last }) {
   if (memo) book = openBook(memo);
-  if (raw) { const H = findStrokes(raw, book); pages.delete(page); if (!H) return {}; learnStrokes(H, book); const r = spellStrokes(H); if (!last) { pages.set(page, H); said.set(page, tell(r)); } return { r: { ...r, drop: [...r.drop] } }; }
-  return { redo: [...pages.keys()].filter(p => tell(spellStrokes(pages.get(p))) !== said.get(p)), book: pages.size ? packBook(book) : null };
+  if (raw) { const H = learned(raw, book, last); pages.delete(page); if (!H) return {}; const r = spellStrokes(H); if (!last) { pages.set(page, H); said.set(page, tell(r)); } return { r: { ...r, drop: [...r.drop] } }; }
+  return { redo: [...pages.keys()].filter(p => moreStrokes(pages.get(p), book) || tell(spellStrokes(pages.get(p))) !== said.get(p)), book: pages.size ? packBook(book) : null };
 }
 
 self.onmessage = ({ data: { id, g, w, h, only, turn, H, net } }) => {
